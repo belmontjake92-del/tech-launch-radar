@@ -13,6 +13,7 @@
 !web/package.json
 !web/package-lock.json
 !web/vercel.json
+!railway.json
 
 # tooling
 __pycache__/

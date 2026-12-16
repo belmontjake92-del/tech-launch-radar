@@ -1,5 +1,5 @@
 import { safeEqual, sessionCookie, clientIp } from "../lib/auth.js";
-import { redis } from "../lib/store.js";
+import { store } from "../lib/store.js";
 
 const MAX_TRIES = 8; // per IP per 15 minutes
 
@@ -9,10 +9,13 @@ export default async function handler(req, res) {
   const pw = process.env.VIEW_PASSWORD;
   if (!pw || pw.length < 12) return res.status(503).json({ error: "login not configured" });
 
-  if (redis) {
-    const key = `login:${clientIp(req)}`;
-    const n = await redis.incr(key);
-    if (n === 1) await redis.expire(key, 900);
+  if (store) {
+    let n = 0;
+    try {
+      n = await store.loginHit(clientIp(req));
+    } catch {
+      return res.status(502).json({ error: "storage error" });
+    }
     if (n > MAX_TRIES) return res.status(429).json({ error: "too many attempts, wait 15 minutes" });
   }
 

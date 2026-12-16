@@ -1,7 +1,7 @@
 // The bot posts here. Everything in an alert comes from whoever launched the coin,
 // so it is reduced to a fixed set of typed, length-capped fields before it is stored.
 import { isBot } from "../lib/auth.js";
-import { redis, requireStore, MAX_ALERTS } from "../lib/store.js";
+import { store, requireStore } from "../lib/store.js";
 
 const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const BUILT = ["live product", "site or demo only", "just a claim", "unclear"];
@@ -63,18 +63,19 @@ export default async function handler(req, res) {
   if (!isBot(req)) return res.status(401).json({ error: "unauthorized" });
   if (!requireStore(res)) return;
   const body = req.body || {};
-  if (body.type === "heartbeat") {
-    await redis.set("heartbeat", cleanHeartbeat(body.heartbeat), { ex: 900 });
-    return res.status(200).json({ ok: true });
-  }
-  if (body.type === "alert") {
-    const alert = cleanAlert(body.alert);
-    if (!alert) return res.status(400).json({ error: "bad alert" });
-    const p = redis.pipeline();
-    p.lpush("alerts", alert);
-    p.ltrim("alerts", 0, MAX_ALERTS - 1);
-    await p.exec();
-    return res.status(200).json({ ok: true });
+  try {
+    if (body.type === "heartbeat") {
+      await store.setHeartbeat(cleanHeartbeat(body.heartbeat));
+      return res.status(200).json({ ok: true });
+    }
+    if (body.type === "alert") {
+      const alert = cleanAlert(body.alert);
+      if (!alert) return res.status(400).json({ error: "bad alert" });
+      await store.addAlert(alert);
+      return res.status(200).json({ ok: true });
+    }
+  } catch {
+    return res.status(502).json({ error: "storage error" });
   }
   return res.status(400).json({ error: "unknown type" });
 }

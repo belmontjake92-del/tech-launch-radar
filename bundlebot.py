@@ -270,7 +270,7 @@ async def main():
                     asyncio.create_task(handle(v["signature"], v["logs"]))
         except websockets.exceptions.InvalidStatus as e:
             if e.response.status_code in (401, 403):
-                log("Helius rejected the API key (HTTP", e.response.status_code, ") - check HELIUS_API_KEY in .env "
+                log("Helius rejected the API key (HTTP", e.response.status_code, ") - check HELIUS_API_KEY (.env or Railway variables) "
                     "and your plan/credits on the Helius dashboard. Stopping.")
                 return 2
             log("websocket rejected:", e, "- retrying in 10s")
