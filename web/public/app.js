@@ -170,6 +170,8 @@ async function load() {
     const r = await fetch("/api/alerts", { credentials: "same-origin", cache: "no-store" });
     if (r.status === 401) return showLogin();
     if (!r.ok) {
+      // Logged in, but the server can't serve alerts: show the dashboard with the reason, not the login screen.
+      showApp();
       $("status-text").textContent = r.status === 503 ? "storage not set up yet" : `error ${r.status}`;
       return;
     }
