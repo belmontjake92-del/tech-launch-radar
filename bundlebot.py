@@ -34,10 +34,11 @@ WS_URL = f"wss://mainnet.helius-rpc.com/?api-key={rpc.KEY}"
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "")
 MIN_BUNDLE_PCT = float(os.environ.get("MIN_BUNDLE_PCT", "0"))
 DRY_RUN = "--dry-run" in sys.argv
-STATS = {"started": int(time.time() * 1000), "seen": 0, "bundled": 0, "tech": 0,
+STATS = {"started": int(time.time() * 1000), "creates": 0, "seen": 0, "errors": 0, "bundled": 0, "tech": 0,
          "classifier": "claude" if os.environ.get("ANTHROPIC_API_KEY") else "keywords"}
 POOL = ThreadPoolExecutor(16)
 seen: set[str] = set()
+TASKS: set = set()  # keep references so running tasks are not garbage collected
 
 
 def log(*a):
@@ -243,9 +244,19 @@ async def handle(sig, logs):
             await run(web_site.post_alert, coin, b, verdict)
 
 
+async def safe_handle(sig, logs):
+    try:
+        await handle(sig, logs)
+    except Exception as e:
+        STATS["errors"] += 1
+        log("error on", sig[:16], type(e).__name__, str(e)[:150].replace(rpc.KEY or "\0", "<key>"))
+
+
 async def heartbeat():
     """Tells the web UI the bot is alive, with running counts, once a minute."""
     while True:
+        log(f"status · creates {STATS['creates']} · analysed {STATS['seen']} · bundled {STATS['bundled']} · "
+            f"tech {STATS['tech']} · errors {STATS['errors']} · in flight {len(TASKS)}")
         if not DRY_RUN:
             await run(web_site.post_heartbeat, dict(STATS))
         await asyncio.sleep(60)
@@ -266,8 +277,13 @@ async def main():
                     v = json.loads(msg).get("params", {}).get("result", {}).get("value")
                     if not v or v.get("err") or v["signature"] in seen:
                         continue
+                    if len(seen) > 50_000:
+                        seen.clear()
                     seen.add(v["signature"])
-                    asyncio.create_task(handle(v["signature"], v["logs"]))
+                    STATS["creates"] += 1
+                    t = asyncio.create_task(safe_handle(v["signature"], v["logs"]))
+                    TASKS.add(t)
+                    t.add_done_callback(TASKS.discard)
         except websockets.exceptions.InvalidStatus as e:
             if e.response.status_code in (401, 403):
                 log("Helius rejected the API key (HTTP", e.response.status_code, ") - check HELIUS_API_KEY (.env or Railway variables) "
