@@ -13,7 +13,8 @@ export default async function handler(req, res) {
     let n = 0;
     try {
       n = await store.loginHit(clientIp(req));
-    } catch {
+    } catch (e) {
+      console.error("storage:", e.message);
       return res.status(502).json({ error: "storage error" });
     }
     if (n > MAX_TRIES) return res.status(429).json({ error: "too many attempts, wait 15 minutes" });

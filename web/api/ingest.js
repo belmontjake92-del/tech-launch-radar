@@ -74,7 +74,8 @@ export default async function handler(req, res) {
       await store.addAlert(alert);
       return res.status(200).json({ ok: true });
     }
-  } catch {
+  } catch (e) {
+    console.error("storage:", e.message);
     return res.status(502).json({ error: "storage error" });
   }
   return res.status(400).json({ error: "unknown type" });

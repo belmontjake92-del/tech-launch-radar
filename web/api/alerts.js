@@ -9,7 +9,8 @@ export default async function handler(req, res) {
   try {
     const [alerts, heartbeat] = await Promise.all([store.alerts(), store.heartbeat()]);
     return res.status(200).json({ alerts, heartbeat, now: Date.now() });
-  } catch {
+  } catch (e) {
+    console.error("storage:", e.message);
     return res.status(502).json({ error: "storage error" });
   }
 }

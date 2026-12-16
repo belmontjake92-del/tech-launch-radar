@@ -21,7 +21,7 @@ function makeStore() {
 
   async function call(path, init = {}) {
     const r = await fetch(`${url}/rest/v1/${path}`, { ...init, headers: { ...headers, ...(init.headers || {}) } });
-    if (!r.ok) throw new Error(`supabase ${r.status}`); // body not logged: it can echo request data
+    if (!r.ok) throw new Error(`supabase ${r.status} on ${path.split("?")[0]}`); // body not logged: it can echo request data
     return r.status === 204 ? null : r.json();
   }
   const rpc = (fn, args) => call(`rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
