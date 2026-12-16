@@ -26,7 +26,9 @@ TECH_DOMAINS = re.compile(r"github\.com|gitbook|\.ai(?:/|$)|\.dev(?:/|$)|\.app(?
 NOT_OWN_SITE = re.compile(r"(?:^|\.|//)(?:x\.com|twitter\.com|t\.me|telegram\.|youtube\.com|youtu\.be|tiktok\.com|instagram\.com|"
                           r"pump\.fun|dexscreener\.com|j7tracker\.io|track\.tech|usepaid\.app|discord\.gg|linktr\.ee|"
                           r"reddit\.com|facebook\.com|truthsocial\.com|medium\.com)", re.I)
-TWEET_DEPLOY = re.compile(r"deployed (?:using|on|via) https?://|j7tracker|track\.tech|uxento|launched on discord\.gg|via usepaid", re.I)
+# "Launched with X", "Deployed using https://...", "made on ..." = a third-party deployer, not a tech team
+DEPLOYER = re.compile(r"\b(?:launch(?:ed)?|deploy(?:ed)?|mint(?:ed)?)\s+(?:on|via|using|through|thru|with|from)\b"
+                      r"|j7tracker|track\.tech|uxento|usepaid|discord\.gg/|axiom\.trade|bonk\.fun|letsbonk|bags\.fm|moonshot|believe\.app", re.I)
 IMPERSONATION = re.compile(r"\bofficial\b|\bofficial team\b", re.I)
 _STATUS = re.compile(r"/status/\d+", re.I)
 
@@ -62,8 +64,8 @@ def quality(coin: dict) -> dict:
     if coin.get("telegram"):
         score += 1
         why.append("telegram")
-    if TWEET_DEPLOY.search(desc):
-        noise.append("tweet-bot deploy")
+    if DEPLOYER.search(" ".join([desc, site])):
+        noise.append("third-party deployer")
     if IMPERSONATION.search(" ".join([str(coin.get("name") or ""), desc])):
         noise.append("claims to be official")
     return {"score": score, "why": why, "noise": noise}
@@ -82,6 +84,8 @@ hardware, not just a tech word or a tech company's name. These are NOT tech:
 - coins named after or pretending to be a company, founder or product they are not (Anthropic, Tesla, SpaceX,
   Google, Nvidia, "Official Team"...), and coins made from a news headline or a tweet
 - "dev run", "dev buy", "community takeover" and similar trading jokes
+- coins that say they were launched, deployed or made on/via/using/through another service or tool (a third-party
+  deployer, not the team's own product)
 
 grade:
 - "high-end": a real product or repo you can point to, specific about what it does, looks built by a team

@@ -42,6 +42,7 @@ function ago(ts) {
 }
 
 const risk = (p) => (p > 25 ? "high" : p >= 10 ? "mid" : "low");
+const PASS_GRADES = new Set(["high-end", "solid"]);
 const TYPE_CLASS = { "instant graduation": "t-grad", "block-0 bundle": "t-b0", "early cluster": "t-cluster", "big dev buy": "t-dev", clean: "t-clean" };
 const labelsOf = (x) => (Array.isArray(x.labels) && x.labels.length ? x.labels : [x.launch_type || "clean"]);
 const earlyPct = (x) => (typeof x.early_pct === "number" ? x.early_pct : x.bundle_pct || 0);
@@ -118,6 +119,7 @@ function filtered() {
   const type = $("f-type").value;
   const jito = $("f-jito").checked;
   return alerts.filter((x) => {
+    if (!PASS_GRADES.has(x.grade)) return false; // only coins Claude graded high-end or solid
     if (built && x.built_vs_promised !== built) return false;
     if (type === "flagged" && labelsOf(x).every((l) => l === "clean")) return false;
     if (type && type !== "flagged" && !labelsOf(x).includes(type)) return false;
@@ -138,7 +140,7 @@ function render(fresh = new Set()) {
     })
   );
   $("empty").hidden = list.length > 0;
-  $("empty").textContent = alerts.length ? "Nothing matches these filters." : "No tech launches yet. New ones appear here within seconds.";
+  $("empty").textContent = alerts.some((x) => PASS_GRADES.has(x.grade)) ? "Nothing matches these filters." : "No high-end tech launches yet. Expect a handful a day; new ones appear here within seconds.";
 }
 
 function beep() {
