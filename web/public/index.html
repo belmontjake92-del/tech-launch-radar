@@ -13,7 +13,7 @@
   <section id="login" class="login" hidden>
     <form id="login-form" class="login-card">
       <div class="brand"><span class="sweep"></span>Tech Launch Radar</div>
-      <p class="muted">Bundled tech launches on Pump.fun, seconds after they go live.</p>
+      <p class="muted">Tech launches on Pump.fun seconds after they go live, labelled by how the early buying looks.</p>
       <label for="pw">Password</label>
       <input id="pw" type="password" autocomplete="current-password" required>
       <button type="submit">Enter</button>
@@ -30,7 +30,7 @@
 
     <section class="stats" id="stats">
       <div class="stat"><span class="k">Launches seen</span><span class="v" id="s-seen">–</span></div>
-      <div class="stat"><span class="k">Bundled</span><span class="v" id="s-bundled">–</span></div>
+      <div class="stat"><span class="k">Early-buy pattern</span><span class="v" id="s-bundled">–</span></div>
       <div class="stat"><span class="k">Tech pings</span><span class="v" id="s-tech">–</span></div>
       <div class="stat"><span class="k">Judged by</span><span class="v" id="s-cls">–</span></div>
     </section>
@@ -44,11 +44,14 @@
         <option>just a claim</option>
         <option>unclear</option>
       </select>
-      <select id="f-risk" aria-label="Bundle size">
-        <option value="">Any bundle size</option>
-        <option value="low">Under 10% bundled</option>
-        <option value="mid">10–25% bundled</option>
-        <option value="high">Over 25% bundled</option>
+      <select id="f-type" aria-label="Launch type">
+        <option value="">Any launch type</option>
+        <option value="flagged">Any early-buy pattern (not clean)</option>
+        <option>instant graduation</option>
+        <option>block-0 bundle</option>
+        <option>early cluster</option>
+        <option>big dev buy</option>
+        <option>clean</option>
       </select>
       <label class="check"><input id="f-jito" type="checkbox"> Jito only</label>
       <label class="check"><input id="f-sound" type="checkbox"> Sound on new</label>

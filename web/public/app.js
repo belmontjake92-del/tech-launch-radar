@@ -42,10 +42,13 @@ function ago(ts) {
 }
 
 const risk = (p) => (p > 25 ? "high" : p >= 10 ? "mid" : "low");
+const TYPE_CLASS = { "instant graduation": "t-grad", "block-0 bundle": "t-b0", "early cluster": "t-cluster", "big dev buy": "t-dev", clean: "t-clean" };
+const labelsOf = (x) => (Array.isArray(x.labels) && x.labels.length ? x.labels : [x.launch_type || "clean"]);
+const earlyPct = (x) => (typeof x.early_pct === "number" ? x.early_pct : x.bundle_pct || 0);
 const fmt = (n, d = 2) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: d });
 
 function card(x) {
-  const li = el("li", `card risk-${risk(x.bundle_pct)}`);
+  const li = el("li", `card risk-${risk(earlyPct(x))}`);
   li.dataset.mint = x.mint;
 
   const head = el("div", "head");
@@ -59,6 +62,7 @@ function card(x) {
   const brief = el("p", "brief", x.what_it_is || "No description.");
 
   const tags = el("div", "tags");
+  for (const l of labelsOf(x)) tags.append(el("span", `tag type ${TYPE_CLASS[l] || "t-clean"}`, l));
   if (x.category) tags.append(el("span", "tag", x.category));
   tags.append(el("span", `tag built b-${(x.built_vs_promised || "unclear").split(" ")[0]}`, x.built_vs_promised || "unclear"));
   if (x.method === "keywords") tags.append(el("span", "tag dim", "keyword match"));
@@ -66,16 +70,16 @@ function card(x) {
   const meter = el("div", "meter");
   const bar = el("div", "bar");
   const fill = el("span");
-  fill.style.width = `${Math.min(100, x.bundle_pct)}%`;
+  fill.style.width = `${Math.min(100, earlyPct(x))}%`;
   bar.append(fill);
-  meter.append(el("span", "pct", `${fmt(x.bundle_pct)}%`), el("span", "lbl", "of supply bundled in block 0"), bar);
+  meter.append(el("span", "pct", `${fmt(earlyPct(x))}%`), el("span", "lbl", "of supply bought by other wallets in blocks 0–5"), bar);
 
   const facts = el("dl", "facts");
   const fact = (k, v) => facts.append(el("dt", "", k), el("dd", "", v));
-  fact("Wallets", fmt(x.block0_buyers, 0));
-  fact("SOL in", fmt(x.bundle_sol));
-  fact("Jito", x.jito ? `yes · ${fmt(x.bundle_txs, 0)} txs · tip ${fmt(x.tip_sol, 4)}` : "no");
   fact("Dev buy", `${fmt(x.dev_pct)}% · ${fmt(x.dev_sol, 3)} SOL`);
+  fact("Block 0", `${fmt(x.bundle_pct)}% · ${fmt(x.block0_buyers, 0)} wallets · ${fmt(x.bundle_sol)} SOL`);
+  if (typeof x.early_buyers === "number") fact("Blocks 0–5", `${fmt(x.early_pct)}% · ${fmt(x.early_buyers, 0)} wallets · ${fmt(x.early_sol)} SOL`);
+  fact("Jito", x.jito ? `yes · ${fmt(x.bundle_txs, 0)} txs · tip ${fmt(x.tip_sol, 4)}` : "no");
 
   const links = el("div", "links");
   for (const [l, h] of [["X", x.twitter], ["Site", x.website], ["Telegram", x.telegram]]) {
@@ -108,11 +112,12 @@ function card(x) {
 function filtered() {
   const q = $("q").value.trim().toLowerCase();
   const built = $("f-built").value;
-  const r = $("f-risk").value;
+  const type = $("f-type").value;
   const jito = $("f-jito").checked;
   return alerts.filter((x) => {
     if (built && x.built_vs_promised !== built) return false;
-    if (r && risk(x.bundle_pct) !== r) return false;
+    if (type === "flagged" && labelsOf(x).every((l) => l === "clean")) return false;
+    if (type && type !== "flagged" && !labelsOf(x).includes(type)) return false;
     if (jito && !x.jito) return false;
     if (q && !`${x.name} ${x.symbol} ${x.what_it_is} ${x.category}`.toLowerCase().includes(q)) return false;
     return true;
@@ -229,7 +234,7 @@ $("logout").addEventListener("click", async () => {
   showLogin();
 });
 
-for (const id of ["q", "f-built", "f-risk", "f-jito"]) $(id).addEventListener("input", () => render());
+for (const id of ["q", "f-built", "f-type", "f-jito"]) $(id).addEventListener("input", () => render());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) document.title = "Tech Launch Radar"; });
 setInterval(() => document.querySelectorAll("time.when").forEach((t) => (t.textContent = ago(Number(t.dataset.ts)))), 5000);
 

@@ -5,6 +5,7 @@ import { store, requireStore } from "../lib/store.js";
 
 const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const BUILT = ["live product", "site or demo only", "just a claim", "unclear"];
+const TYPES = ["instant graduation", "block-0 bundle", "early cluster", "big dev buy", "clean"];
 
 const str = (v, max) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "");
 const num = (v, lo = 0, hi = 1e9) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0);
@@ -39,6 +40,11 @@ export function cleanAlert(a) {
     dev_sol: num(a.dev_sol, 0, 1e6),
     block0_buyers: num(a.block0_buyers, 0, 1000),
     bundle_sol: num(a.bundle_sol, 0, 1e6),
+    early_buyers: num(a.early_buyers, 0, 1000),
+    early_pct: num(a.early_pct, 0, 100),
+    early_sol: num(a.early_sol, 0, 1e6),
+    launch_type: TYPES.includes(a.launch_type) ? a.launch_type : "clean",
+    labels: Array.isArray(a.labels) ? [...new Set(a.labels.filter((l) => TYPES.includes(l)))].slice(0, 5) : [],
     twitter: link(a.twitter),
     website: link(a.website),
     telegram: link(a.telegram),

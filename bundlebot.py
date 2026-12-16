@@ -18,7 +18,7 @@ import websockets
 
 import rpc
 from meta import fetch_json
-from tech import classify
+from tech import classify, keyword_hits
 import webui as web_site
 
 PUMP_MINT_AUTHORITY = "TSLvdd1pWpHVjahSpsvCXUbgwsL3JAcvokwaKt1eokM"  # signs every Pump.fun create, no trades
@@ -33,6 +33,8 @@ TOTAL_SUPPLY = 1_000_000_000
 WS_URL = f"wss://mainnet.helius-rpc.com/?api-key={rpc.KEY}"
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "")
 MIN_BUNDLE_PCT = float(os.environ.get("MIN_BUNDLE_PCT", "0"))
+# Discord gets only launches with an early-buy pattern unless this is set; the site gets every tech launch
+ALERT_CLEAN_DISCORD = os.environ.get("ALERT_CLEAN_DISCORD", "") == "1"
 DRY_RUN = "--dry-run" in sys.argv
 STATS = {"started": int(time.time() * 1000), "creates": 0, "seen": 0, "errors": 0, "bundled": 0, "tech": 0,
          "classifier": "claude" if os.environ.get("ANTHROPIC_API_KEY") else "keywords"}
@@ -122,32 +124,57 @@ def has_jito_tip(t):
     return False
 
 
+EARLY_SLOTS = 5          # "early" = creation block plus the next 5 (about 2 seconds)
+INSTANT_GRAD_PCT = 75    # dev buy that takes (nearly) the whole bonding curve: the coin graduates at once
+BIG_DEV_PCT = 20         # dev buys are exempt from the block-0 fee, so bundlers load the dev wallet instead
+CLUSTER_WALLETS, CLUSTER_PCT = 3, 5.0
+LAUNCH_TYPES = ["instant graduation", "block-0 bundle", "early cluster", "big dev buy", "clean"]
+
+
+def launch_labels(r):
+    """Every label that applies, most telling first. 'clean' only when nothing else does."""
+    labels = []
+    if r["dev_pct"] >= INSTANT_GRAD_PCT:
+        labels.append("instant graduation")
+    if r["jito_bundle_pct"] > 0 or r["block0_buyers"] >= 2:
+        labels.append("block-0 bundle")
+    elif r["early_buyers"] >= CLUSTER_WALLETS and r["early_pct"] >= CLUSTER_PCT:
+        labels.append("early cluster")
+    if BIG_DEV_PCT <= r["dev_pct"] < INSTANT_GRAD_PCT:
+        labels.append("big dev buy")
+    return labels or ["clean"]
+
+
 def analyze_bundle(create_sig, create_tx, mint, creator):
-    """Block-0 analysis: Jito bundle contents + every buy that landed in the creation slot."""
+    """Early-buy analysis: dev buy, Jito bundle, and every buy in the creation block and the next EARLY_SLOTS blocks."""
     slot = create_tx["slot"]
-    res = {"slot": slot, "jito": False, "bundle_txs": 0, "tip_sol": 0.0, "buyers": {}, "dev_tokens": 0.0}
+    res = {"slot": slot, "jito": False, "bundle_txs": 0, "tip_sol": 0.0, "buyers": {}, "dev_tokens": 0.0, "dev_sol": 0.0}
     dev = buy_of(create_tx, mint)
     if dev:
         res["dev_tokens"] = dev[1]
         res["dev_sol"] = dev[2]
 
-    b = jito_bundle(create_sig)
+    # A bundle needs a tip somewhere; if the create tx carries none, look it up briefly instead of retrying for ~12s.
+    b = jito_bundle(create_sig, 8 if has_jito_tip(create_tx) else 2)
     bundle_sigs = set()
     if b:
         res.update(jito=True, bundle_txs=len(b["txSignatures"]), tip_sol=b.get("landedTipLamports", 0) / 1e9)
         bundle_sigs = set(b["txSignatures"]) - {create_sig}
 
-    # every tx touching the mint in the creation slot (catches multi-bundle / same-block snipes too)
-    time.sleep(1.0)
-    same_slot = set()
+    # wait until the early window has landed (~0.4s a block), then read every tx on the mint in it
+    time.sleep(2.5)
+    offsets = {}
     try:
-        for s in rpc.sigs(mint, None, 200):
-            if s["slot"] == slot and not s["err"] and s["signature"] != create_sig:
-                same_slot.add(s["signature"])
+        for s in rpc.sigs(mint, None, 300):
+            d = s["slot"] - slot
+            if 0 <= d <= EARLY_SLOTS and not s["err"] and s["signature"] != create_sig:
+                offsets[s["signature"]] = d
     except Exception:
         pass
+    for sig in bundle_sigs:
+        offsets.setdefault(sig, 0)
 
-    for sig in bundle_sigs | same_slot:
+    for sig, d in offsets.items():
         t = get_tx(sig, 6)
         if not t:
             continue
@@ -155,20 +182,28 @@ def analyze_bundle(create_sig, create_tx, mint, creator):
         if not r:
             continue
         w, tok, sol = r
-        e = res["buyers"].setdefault(w, {"tokens": 0.0, "sol": 0.0, "in_jito_bundle": False, "tip": False})
+        e = res["buyers"].setdefault(w, {"tokens": 0.0, "sol": 0.0, "first_slot": d, "in_jito_bundle": False, "tip": False})
         e["tokens"] += tok
         e["sol"] += sol
+        e["first_slot"] = min(e["first_slot"], d)
         e["in_jito_bundle"] |= sig in bundle_sigs
         e["tip"] |= has_jito_tip(t)
 
-    non_dev = {w: e for w, e in res["buyers"].items() if w != creator}
-    res["bundle_pct"] = round(100 * sum(e["tokens"] for e in non_dev.values()) / TOTAL_SUPPLY, 2)
-    res["bundle_sol"] = round(sum(e["sol"] for e in non_dev.values()), 3)
-    res["jito_bundle_pct"] = round(100 * sum(e["tokens"] for e in non_dev.values() if e["in_jito_bundle"]) / TOTAL_SUPPLY, 2)
+    others = {w: e for w, e in res["buyers"].items() if w != creator}
+    block0 = {w: e for w, e in others.items() if e["first_slot"] == 0}
+    pct = lambda es: round(100 * sum(e["tokens"] for e in es) / TOTAL_SUPPLY, 2)
+    res["bundle_pct"] = pct(block0.values())
+    res["bundle_sol"] = round(sum(e["sol"] for e in block0.values()), 3)
+    res["block0_buyers"] = len(block0)
+    res["jito_bundle_pct"] = pct(e for e in others.values() if e["in_jito_bundle"])
+    res["early_buyers"] = len(others)
+    res["early_pct"] = pct(others.values())
+    res["early_sol"] = round(sum(e["sol"] for e in others.values()), 3)
     res["dev_pct"] = round(100 * res["dev_tokens"] / TOTAL_SUPPLY, 2)
-    res["block0_buyers"] = len(non_dev)
-    # "bundled" = dev's own Jito bundle carried buys, or several wallets bought in the creation block
-    res["bundled"] = bool(res["jito_bundle_pct"] > 0 or len(non_dev) >= 2) and res["bundle_pct"] >= MIN_BUNDLE_PCT
+    res["dev_sol"] = round(res["dev_sol"], 3)
+    res["labels"] = launch_labels(res)
+    res["launch_type"] = res["labels"][0]
+    res["bundled"] = res["launch_type"] != "clean"
     return res
 
 
@@ -180,13 +215,15 @@ def post_discord(coin, b, verdict):
     embed = {
         "title": f"{coin['name']} (${coin['symbol']})"[:250],
         "url": f"https://pump.fun/coin/{mint}",
-        "color": 0x00C2FF,
+        "color": {"instant graduation": 0x2ECC71, "block-0 bundle": 0xE67E22, "early cluster": 0xF1C40F, "big dev buy": 0xE74C3C}.get(b["launch_type"], 0x00C2FF),
         "description": f"**What it is:** {verdict.get('what_it_is', '')}"[:600],
         "fields": [
             {"name": "Tech", "value": f"{verdict['category']} · {verdict.get('built_vs_promised', 'unclear')}"[:1000], "inline": False},
-            {"name": "Block-0 bundle", "value": f"**{b['bundle_pct']}%** of supply · {b['block0_buyers']} wallets · {b['bundle_sol']} SOL", "inline": True},
-            {"name": "Jito", "value": (f"yes · {b['bundle_txs']} txs · tip {b['tip_sol']} SOL · {b['jito_bundle_pct']}% in bundle" if b["jito"] else "no bundle found"), "inline": True},
-            {"name": "Dev buy", "value": f"{b['dev_pct']}% ({round(b.get('dev_sol', 0), 3)} SOL)", "inline": True},
+            {"name": "Launch type", "value": " · ".join(b["labels"]), "inline": False},
+            {"name": "Dev buy", "value": f"**{b['dev_pct']}%** ({b['dev_sol']} SOL)", "inline": True},
+            {"name": "Block 0", "value": f"{b['bundle_pct']}% · {b['block0_buyers']} wallets · {b['bundle_sol']} SOL", "inline": True},
+            {"name": f"Blocks 0-{EARLY_SLOTS}", "value": f"{b['early_pct']}% · {b['early_buyers']} wallets · {b['early_sol']} SOL", "inline": True},
+            {"name": "Jito", "value": (f"yes · {b['bundle_txs']} txs · tip {b['tip_sol']} SOL · {b['jito_bundle_pct']}% in bundle" if b["jito"] else "no bundle found"), "inline": False},
             {"name": "Socials", "value": socials[:1000], "inline": False},
             {"name": "Links", "value": " · ".join(links), "inline": False},
             {"name": "Mint", "value": f"`{mint}`", "inline": False},
@@ -222,26 +259,33 @@ async def handle(sig, logs):
         or next((k["pubkey"] for k in t["transaction"]["message"]["accountKeys"][1:] if k.get("signer")), None)
     if not mint:
         return
-    b = await run(analyze_bundle, sig, t, mint, creator)
+    # early-buy analysis waits for the next few blocks; fetch the coin's metadata at the same time
+    b, j = await asyncio.gather(run(analyze_bundle, sig, t, mint, creator), run(fetch_json, ev["uri"]))
+    j = j if isinstance(j, dict) else {}
     STATS["seen"] += 1
-    tag = "BUNDLED" if b["bundled"] else "clean"
-    log(f"{tag:7} {ev['symbol'][:12]:12} {b['bundle_pct']:5}% {b['block0_buyers']}w jito={b['jito']} {mint}")
-    if not b["bundled"]:
+    if b["bundled"]:
+        STATS["bundled"] += 1
+    log(f"{b['launch_type'][:12]:12} {ev['symbol'][:12]:12} dev {b['dev_pct']:5}% · b0 {b['bundle_pct']:5}% {b['block0_buyers']}w"
+        f" · 0-{EARLY_SLOTS} {b['early_pct']:5}% {b['early_buyers']}w · jito={b['jito']} {mint}")
+    if b["bundle_pct"] < MIN_BUNDLE_PCT:
         return
-    STATS["bundled"] += 1
-    j = await run(fetch_json, ev["uri"])
     coin = {"mint": mint, "creator": creator, "name": ev["name"], "symbol": ev["symbol"],
             "description": (j.get("description") or "")[:500], "twitter": j.get("twitter"),
             "website": j.get("website"), "telegram": j.get("telegram")}
+    # every launch gets a tech check; Claude (when set up) only sees ones with tech words or an unusual launch
+    if not keyword_hits(coin) and not b["bundled"]:
+        return
     verdict = await run(classify, coin)
-    log(f"   tech={verdict['is_tech']} ({verdict['method']}: {verdict['reason'][:80]})")
+    if not verdict["is_tech"]:
+        return
+    STATS["tech"] += 1
+    log(f"   TECH {b['launch_type']} ({verdict['method']}: {verdict['reason'][:80]})")
     with open("alerts.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"coin": coin, "bundle": b, "tech": verdict, "ts": time.time()}, ensure_ascii=False) + "\n")
-    if verdict["is_tech"]:
-        STATS["tech"] += 1
+    if b["bundled"] or ALERT_CLEAN_DISCORD:
         await run(post_discord, coin, b, verdict)
-        if not DRY_RUN:
-            await run(web_site.post_alert, coin, b, verdict)
+    if not DRY_RUN:
+        await run(web_site.post_alert, coin, b, verdict)
 
 
 async def safe_handle(sig, logs):

@@ -15,7 +15,7 @@ def fetch_json(uri):
     for u in cands:
         try:
             req=urllib.request.Request(u,headers={"User-Agent":"Mozilla/5.0"})
-            return json.load(urllib.request.urlopen(req,timeout=15))
+            return json.load(urllib.request.urlopen(req,timeout=6))
         except Exception: continue
     return {}
 def enrich(a):

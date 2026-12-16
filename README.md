@@ -7,7 +7,7 @@ The bot runs on Railway.
 
 ```
 Pump.fun create (Helius websocket)
-  -> block-0 bundle analysis (Jito API + same-slot buys)
+  -> early-buy analysis: dev buy, Jito bundle, buys in blocks 0-5 -> launch type
   -> metadata + tech check (Claude, or keywords without a key)
   -> web UI (/api/ingest)  +  Discord webhook
 ```
@@ -25,6 +25,22 @@ Pump.fun create (Helius websocket)
 | `railway.json`, `.python-version` | How Railway runs the bot |
 | `deploy/tech-radar.service` | systemd unit for running the bot on a server |
 | other `*.py` | One-off research scripts from the wallet study |
+
+## Launch types
+
+Pump.fun charges a fee on buys in a coin's creation block (from Dec 2026); the creator's own buy is exempt.
+Each launch gets every label that applies:
+
+| Label | Rule |
+| --- | --- |
+| instant graduation | Dev buy of 75%+ of supply: the dev bought the whole bonding curve and the coin graduates at once |
+| block-0 bundle | A Jito bundle carried buys, or 2+ other wallets bought in the creation block |
+| early cluster | 3+ other wallets bought 5%+ of supply in blocks 0-5 (about 2 seconds) |
+| big dev buy | Dev buy of 20-75% (fee-exempt bag) |
+| clean | None of the above |
+
+Every launch gets a tech check. Tech launches go to the site with their labels; Discord gets only the ones
+with a pattern (not clean) unless `ALERT_CLEAN_DISCORD=1`.
 
 ## Hosting
 
@@ -67,6 +83,7 @@ New project -> Deploy from GitHub repo -> this repo. `railway.json` sets the sta
 | `ANTHROPIC_API_KEY` | Optional: Claude briefs instead of keyword matching |
 | `DISCORD_WEBHOOK_URL` | Optional: Discord pings too |
 | `MIN_BUNDLE_PCT` | Optional, default 0 |
+| `ALERT_CLEAN_DISCORD` | Optional: `1` also sends clean tech launches to Discord (the site always gets them) |
 
 Logs: the service's Deployments -> View logs. A rejected Helius key logs "Helius rejected the API key"
 and the bot stops after a few restarts: fix the variable and redeploy.
