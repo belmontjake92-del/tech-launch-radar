@@ -37,7 +37,7 @@ def post_alert(coin: dict, b: dict, verdict: dict) -> bool:
         "mint": coin["mint"], "ts": int(time.time() * 1000),
         "name": coin.get("name"), "symbol": coin.get("symbol"),
         "what_it_is": verdict.get("what_it_is"), "built_vs_promised": verdict.get("built_vs_promised"),
-        "category": verdict.get("category"), "reason": verdict.get("reason"), "method": verdict.get("method"),
+        "category": verdict.get("category"), "grade": verdict.get("grade"), "red_flags": verdict.get("red_flags"), "reason": verdict.get("reason"), "method": verdict.get("method"),
         "bundle_pct": b.get("bundle_pct"), "jito": b.get("jito"), "bundle_txs": b.get("bundle_txs"),
         "tip_sol": b.get("tip_sol"), "jito_bundle_pct": b.get("jito_bundle_pct"), "dev_pct": b.get("dev_pct"),
         "dev_sol": b.get("dev_sol"), "block0_buyers": b.get("block0_buyers"), "bundle_sol": b.get("bundle_sol"),

@@ -5,6 +5,7 @@ import { store, requireStore } from "../lib/store.js";
 
 const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const BUILT = ["live product", "site or demo only", "just a claim", "unclear"];
+const GRADES = ["high-end", "solid", "low-effort", "not-tech", "unrated"];
 const TYPES = ["instant graduation", "block-0 bundle", "early cluster", "big dev buy", "clean"];
 
 const str = (v, max) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "");
@@ -29,6 +30,8 @@ export function cleanAlert(a) {
     what_it_is: str(a.what_it_is, 600),
     built_vs_promised: BUILT.includes(a.built_vs_promised) ? a.built_vs_promised : "unclear",
     category: str(a.category, 40),
+    grade: GRADES.includes(a.grade) ? a.grade : "unrated",
+    red_flags: Array.isArray(a.red_flags) ? a.red_flags.filter((f) => typeof f === "string").slice(0, 6).map((f) => str(f, 80)) : [],
     reason: str(a.reason, 300),
     method: a.method === "claude" ? "claude" : "keywords",
     bundle_pct: num(a.bundle_pct, 0, 100),

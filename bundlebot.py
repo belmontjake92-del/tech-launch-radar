@@ -7,6 +7,7 @@ Run:  python bundlebot.py            (live)
 import asyncio
 import base64
 import json
+import re
 import os
 import struct
 import sys
@@ -18,7 +19,7 @@ import websockets
 
 import rpc
 from meta import fetch_json
-from tech import classify, keyword_hits
+from tech import classify, prefilter
 import webui as web_site
 
 PUMP_MINT_AUTHORITY = "TSLvdd1pWpHVjahSpsvCXUbgwsL3JAcvokwaKt1eokM"  # signs every Pump.fun create, no trades
@@ -35,8 +36,11 @@ WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "")
 MIN_BUNDLE_PCT = float(os.environ.get("MIN_BUNDLE_PCT", "0"))
 # Discord gets only launches with an early-buy pattern unless this is set; the site gets every tech launch
 ALERT_CLEAN_DISCORD = os.environ.get("ALERT_CLEAN_DISCORD", "") == "1"
+# Clean launches (no early-buy pattern) are skipped unless this is set
+INCLUDE_CLEAN = os.environ.get("INCLUDE_CLEAN", "") == "1"
+NAMES_SEEN: dict[str, float] = {}  # name/ticker -> first seen; repeats within a day are copy launches
 DRY_RUN = "--dry-run" in sys.argv
-STATS = {"started": int(time.time() * 1000), "creates": 0, "seen": 0, "errors": 0, "bundled": 0, "tech": 0,
+STATS = {"started": int(time.time() * 1000), "creates": 0, "seen": 0, "errors": 0, "candidates": 0, "claude_calls": 0, "bundled": 0, "tech": 0,
          "classifier": "claude" if os.environ.get("ANTHROPIC_API_KEY") else "keywords"}
 POOL = ThreadPoolExecutor(16)
 seen: set[str] = set()
@@ -218,7 +222,8 @@ def post_discord(coin, b, verdict):
         "color": {"instant graduation": 0x2ECC71, "block-0 bundle": 0xE67E22, "early cluster": 0xF1C40F, "big dev buy": 0xE74C3C}.get(b["launch_type"], 0x00C2FF),
         "description": f"**What it is:** {verdict.get('what_it_is', '')}"[:600],
         "fields": [
-            {"name": "Tech", "value": f"{verdict['category']} · {verdict.get('built_vs_promised', 'unclear')}"[:1000], "inline": False},
+            {"name": "Tech", "value": f"**{verdict.get('grade', 'unrated')}** · {verdict['category']} · {verdict.get('built_vs_promised', 'unclear')}"[:1000], "inline": False},
+            {"name": "Red flags", "value": (", ".join(verdict.get("red_flags") or []) or "none")[:1000], "inline": False},
             {"name": "Launch type", "value": " · ".join(b["labels"]), "inline": False},
             {"name": "Dev buy", "value": f"**{b['dev_pct']}%** ({b['dev_sol']} SOL)", "inline": True},
             {"name": "Block 0", "value": f"{b['bundle_pct']}% · {b['block0_buyers']} wallets · {b['bundle_sol']} SOL", "inline": True},
@@ -267,19 +272,32 @@ async def handle(sig, logs):
         STATS["bundled"] += 1
     log(f"{b['launch_type'][:12]:12} {ev['symbol'][:12]:12} dev {b['dev_pct']:5}% · b0 {b['bundle_pct']:5}% {b['block0_buyers']}w"
         f" · 0-{EARLY_SLOTS} {b['early_pct']:5}% {b['early_buyers']}w · jito={b['jito']} {mint}")
-    if b["bundle_pct"] < MIN_BUNDLE_PCT:
-        return
     coin = {"mint": mint, "creator": creator, "name": ev["name"], "symbol": ev["symbol"],
             "description": (j.get("description") or "")[:500], "twitter": j.get("twitter"),
             "website": j.get("website"), "telegram": j.get("telegram")}
-    # every launch gets a tech check; Claude (when set up) only sees ones with tech words or an unusual launch
-    if not keyword_hits(coin) and not b["bundled"]:
+    # copy launches: the same name or ticker again within a day
+    now = time.time()
+    k = re.sub(r"[^a-z0-9]", "", ev["name"].lower())
+    copy = bool(k) and now - NAMES_SEEN.get(k, 0) < 86400
+    if k and not copy:
+        NAMES_SEEN[k] = now
+    if len(NAMES_SEEN) > 200_000:
+        NAMES_SEEN.clear()
+    if copy:
         return
+    if b["bundle_pct"] < MIN_BUNDLE_PCT or (not b["bundled"] and not INCLUDE_CLEAN):
+        return
+    ok, hits, q = prefilter(coin)
+    if not ok:
+        return
+    STATS["candidates"] += 1
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        STATS["claude_calls"] += 1
     verdict = await run(classify, coin)
+    log(f"   candidate {ev['symbol'][:12]} -> {verdict.get('grade')} ({verdict['method']}): {verdict['reason'][:90]}")
     if not verdict["is_tech"]:
         return
     STATS["tech"] += 1
-    log(f"   TECH {b['launch_type']} ({verdict['method']}: {verdict['reason'][:80]})")
     with open("alerts.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"coin": coin, "bundle": b, "tech": verdict, "ts": time.time()}, ensure_ascii=False) + "\n")
     if b["bundled"] or ALERT_CLEAN_DISCORD:
@@ -299,7 +317,8 @@ async def safe_handle(sig, logs):
 async def heartbeat():
     """Tells the web UI the bot is alive, with running counts, once a minute."""
     while True:
-        log(f"status · creates {STATS['creates']} · analysed {STATS['seen']} · bundled {STATS['bundled']} · "
+        log(f"status · creates {STATS['creates']} · analysed {STATS['seen']} · pattern {STATS['bundled']} · "
+            f"candidates {STATS['candidates']} · claude {STATS['claude_calls']} · "
             f"tech {STATS['tech']} · errors {STATS['errors']} · in flight {len(TASKS)}")
         if not DRY_RUN:
             await run(web_site.post_heartbeat, dict(STATS))

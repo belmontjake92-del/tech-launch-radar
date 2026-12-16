@@ -17,7 +17,8 @@ Pump.fun create (Helius websocket)
 | Path | What it is |
 | --- | --- |
 | `bundlebot.py` | The live bot |
-| `tech.py` | Tech check and the coin brief (what it is, built vs promised) |
+| `tech.py` | Pre-filter, Claude grading and the coin brief |
+| `peek.py` | Bounded fetch of a coin's website text and GitHub stats |
 | `webui.py` | Posts alerts and a once-a-minute heartbeat to the web UI |
 | `rpc.py`, `meta.py` | Helius RPC and coin metadata helpers |
 | `web/` | The Vercel site: static UI in `public/`, API in `api/` |
@@ -39,8 +40,17 @@ Each launch gets every label that applies:
 | big dev buy | Dev buy of 20-75% (fee-exempt bag) |
 | clean | None of the above |
 
-Every launch gets a tech check. Tech launches go to the site with their labels; Discord gets only the ones
-with a pattern (not clean) unless `ALERT_CLEAN_DISCORD=1`.
+## What gets through
+
+1. The launch has an early-buy pattern (not clean). Set `INCLUDE_CLEAN=1` to look at clean launches too.
+2. It is not a copy: the same name within 24 hours is skipped.
+3. Cheap pre-filter (`tech.py`): a real tech word, signs of a project (own site, GitHub repo, X account,
+   real description; `MIN_QUALITY`, default 2), and no noise (tweet-bot deploys, "Official" impersonation).
+4. Claude Opus reads the coin, a text snapshot of its website (`peek.py`) and its GitHub stats, and grades it
+   high-end / solid / low-effort / not-tech. Only high-end and solid go out, with a plain brief and red flags.
+
+Website and GitHub fetches use launcher-supplied URLs, so `peek.py` allows only public IPs (checked on every
+redirect), 6 second timeouts and 400 KB reads, and passes only text to the model.
 
 ## Hosting
 
@@ -83,7 +93,8 @@ New project -> Deploy from GitHub repo -> this repo. `railway.json` sets the sta
 | `ANTHROPIC_API_KEY` | Optional: Claude briefs instead of keyword matching |
 | `DISCORD_WEBHOOK_URL` | Optional: Discord pings too |
 | `MIN_BUNDLE_PCT` | Optional, default 0 |
-| `ALERT_CLEAN_DISCORD` | Optional: `1` also sends clean tech launches to Discord (the site always gets them) |
+| `INCLUDE_CLEAN` | Optional: `1` also checks launches with no early-buy pattern |
+| `MIN_QUALITY` | Optional, default 2: project signals needed before Claude is asked |
 
 Logs: the service's Deployments -> View logs. A rejected Helius key logs "Helius rejected the API key"
 and the bot stops after a few restarts: fix the variable and redeploy.

@@ -63,9 +63,12 @@ function card(x) {
 
   const tags = el("div", "tags");
   for (const l of labelsOf(x)) tags.append(el("span", `tag type ${TYPE_CLASS[l] || "t-clean"}`, l));
+  if (x.grade && x.grade !== "unrated") tags.append(el("span", `tag grade g-${x.grade.split("-")[0]}`, x.grade));
   if (x.category) tags.append(el("span", "tag", x.category));
   tags.append(el("span", `tag built b-${(x.built_vs_promised || "unclear").split(" ")[0]}`, x.built_vs_promised || "unclear"));
   if (x.method === "keywords") tags.append(el("span", "tag dim", "keyword match"));
+
+  const flags = Array.isArray(x.red_flags) && x.red_flags.length ? el("p", "flags", `Red flags: ${x.red_flags.join(" · ")}`) : null;
 
   const meter = el("div", "meter");
   const bar = el("div", "bar");
@@ -105,7 +108,7 @@ function card(x) {
     } catch {}
   });
 
-  li.append(head, brief, tags, meter, facts, links, mint);
+  li.append(...[head, brief, tags, flags, meter, facts, links, mint].filter(Boolean));
   return li;
 }
 
