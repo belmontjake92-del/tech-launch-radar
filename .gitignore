@@ -1,0 +1,22 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# research data, logs and live output (stay on this machine)
+*.json
+*.jsonl
+*.csv
+*.txt
+!requirements.txt
+*.so
+!web/package.json
+!web/package-lock.json
+!web/vercel.json
+
+# tooling
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+.vercel/

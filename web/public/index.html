@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Tech Launch Radar</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <section id="login" class="login" hidden>
+    <form id="login-form" class="login-card">
+      <div class="brand"><span class="sweep"></span>Tech Launch Radar</div>
+      <p class="muted">Bundled tech launches on Pump.fun, seconds after they go live.</p>
+      <label for="pw">Password</label>
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <button type="submit">Enter</button>
+      <p id="login-err" class="err" role="alert"></p>
+    </form>
+  </section>
+
+  <main id="app" hidden>
+    <header class="top">
+      <div class="brand"><span class="sweep"></span>Tech Launch Radar</div>
+      <div id="status" class="status"><span class="dot"></span><span id="status-text">connecting…</span></div>
+      <button id="logout" class="ghost">Log out</button>
+    </header>
+
+    <section class="stats" id="stats">
+      <div class="stat"><span class="k">Launches seen</span><span class="v" id="s-seen">–</span></div>
+      <div class="stat"><span class="k">Bundled</span><span class="v" id="s-bundled">–</span></div>
+      <div class="stat"><span class="k">Tech pings</span><span class="v" id="s-tech">–</span></div>
+      <div class="stat"><span class="k">Judged by</span><span class="v" id="s-cls">–</span></div>
+    </section>
+
+    <section class="filters">
+      <input id="q" type="search" placeholder="Search name, ticker, brief…" aria-label="Search">
+      <select id="f-built" aria-label="Built vs promised">
+        <option value="">Any build stage</option>
+        <option>live product</option>
+        <option>site or demo only</option>
+        <option>just a claim</option>
+        <option>unclear</option>
+      </select>
+      <select id="f-risk" aria-label="Bundle size">
+        <option value="">Any bundle size</option>
+        <option value="low">Under 10% bundled</option>
+        <option value="mid">10–25% bundled</option>
+        <option value="high">Over 25% bundled</option>
+      </select>
+      <label class="check"><input id="f-jito" type="checkbox"> Jito only</label>
+      <label class="check"><input id="f-sound" type="checkbox"> Sound on new</label>
+    </section>
+
+    <p id="empty" class="empty" hidden>No tech launches yet. New ones appear here within seconds.</p>
+    <ol id="feed" class="feed"></ol>
+  </main>
+</body>
+</html>

@@ -1,0 +1,80 @@
+// The bot posts here. Everything in an alert comes from whoever launched the coin,
+// so it is reduced to a fixed set of typed, length-capped fields before it is stored.
+import { isBot } from "../lib/auth.js";
+import { redis, requireStore, MAX_ALERTS } from "../lib/store.js";
+
+const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const BUILT = ["live product", "site or demo only", "just a claim", "unclear"];
+
+const str = (v, max) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "");
+const num = (v, lo = 0, hi = 1e9) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0);
+function link(v) {
+  const s = str(v, 300);
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : "";
+  } catch {
+    return "";
+  }
+}
+
+export function cleanAlert(a) {
+  if (!a || typeof a !== "object" || !MINT.test(a.mint || "")) return null;
+  return {
+    mint: a.mint,
+    ts: num(a.ts, 0, 4e12) || Date.now(),
+    name: str(a.name, 80),
+    symbol: str(a.symbol, 24),
+    what_it_is: str(a.what_it_is, 600),
+    built_vs_promised: BUILT.includes(a.built_vs_promised) ? a.built_vs_promised : "unclear",
+    category: str(a.category, 40),
+    reason: str(a.reason, 300),
+    method: a.method === "claude" ? "claude" : "keywords",
+    bundle_pct: num(a.bundle_pct, 0, 100),
+    jito: a.jito === true,
+    bundle_txs: num(a.bundle_txs, 0, 100),
+    tip_sol: num(a.tip_sol, 0, 1000),
+    jito_bundle_pct: num(a.jito_bundle_pct, 0, 100),
+    dev_pct: num(a.dev_pct, 0, 100),
+    dev_sol: num(a.dev_sol, 0, 1e6),
+    block0_buyers: num(a.block0_buyers, 0, 1000),
+    bundle_sol: num(a.bundle_sol, 0, 1e6),
+    twitter: link(a.twitter),
+    website: link(a.website),
+    telegram: link(a.telegram),
+  };
+}
+
+export function cleanHeartbeat(h) {
+  h = h && typeof h === "object" ? h : {};
+  return {
+    ts: Date.now(),
+    started: num(h.started, 0, 4e12),
+    seen: num(h.seen),
+    bundled: num(h.bundled),
+    tech: num(h.tech),
+    classifier: h.classifier === "claude" ? "claude" : "keywords",
+  };
+}
+
+export default async function handler(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "POST") return res.status(405).json({ error: "method not allowed" });
+  if (!isBot(req)) return res.status(401).json({ error: "unauthorized" });
+  if (!requireStore(res)) return;
+  const body = req.body || {};
+  if (body.type === "heartbeat") {
+    await redis.set("heartbeat", cleanHeartbeat(body.heartbeat), { ex: 900 });
+    return res.status(200).json({ ok: true });
+  }
+  if (body.type === "alert") {
+    const alert = cleanAlert(body.alert);
+    if (!alert) return res.status(400).json({ error: "bad alert" });
+    const p = redis.pipeline();
+    p.lpush("alerts", alert);
+    p.ltrim("alerts", 0, MAX_ALERTS - 1);
+    await p.exec();
+    return res.status(200).json({ ok: true });
+  }
+  return res.status(400).json({ error: "unknown type" });
+}

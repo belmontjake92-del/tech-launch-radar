@@ -1,0 +1,9 @@
+{
+  "name": "tech-launch-radar",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@upstash/redis": "^1.35.0"
+  }
+}
