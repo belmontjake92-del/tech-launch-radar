@@ -6,16 +6,22 @@ def assets(mints):
     for i in range(0,len(mints),100):
         out+=call("getAssetBatch",{"ids":mints[i:i+100]})
     return out
-GATEWAYS=["https://ipfs.io/ipfs/","https://cloudflare-ipfs.com/ipfs/","https://gateway.pinata.cloud/ipfs/"]
+# ipfs.io and dweb.link stopped serving files directly (Dec 2026: "service worker gateway only"), and
+# cloudflare-ipfs.com is gone, so IPFS links are read through gateways that still answer, fastest first.
+GATEWAYS=["https://ipfs.filebase.io/ipfs/","https://4everland.io/ipfs/","https://gateway.pinata.cloud/ipfs/"]
+DEAD_GATEWAYS=re.compile(r"^https?://(?:[a-z0-9-]+\.)*(?:ipfs\.io|dweb\.link|cloudflare-ipfs\.com)/",re.I)
+_CID=re.compile(r"(?:/ipfs/|^ipfs://)([A-Za-z0-9]{40,})")
 def fetch_json(uri):
     if not uri: return {}
-    cands=[uri]
-    m=re.search(r"/ipfs/([A-Za-z0-9]+)",uri)
-    if m: cands+= [g+m.group(1) for g in GATEWAYS]
+    m=_CID.search(uri)
+    cands=[g+m.group(1) for g in GATEWAYS] if m else []
+    if uri.startswith(("http://","https://")) and not DEAD_GATEWAYS.match(uri):
+        cands.insert(0 if not m else len(cands),uri)
     for u in cands:
         try:
             req=urllib.request.Request(u,headers={"User-Agent":"Mozilla/5.0"})
-            return json.load(urllib.request.urlopen(req,timeout=6))
+            j=json.load(urllib.request.urlopen(req,timeout=8 if "pinata" in u else 5))
+            if isinstance(j,dict): return j
         except Exception: continue
     return {}
 def enrich(a):
