@@ -455,6 +455,7 @@ async def listen(pad):
                     t = asyncio.create_task(safe_handle(v["signature"], v["logs"], pad))
                     TASKS.add(t)
                     t.add_done_callback(TASKS.discard)
+                log(f"{pad} websocket closed by server (code {ws.close_code}, {ws.close_reason or 'no reason'}) - reconnecting")
         except websockets.exceptions.InvalidStatus as e:
             if e.response.status_code in (401, 403):
                 log("Helius rejected the API key (HTTP", e.response.status_code, ") - check HELIUS_API_KEY (.env or Railway variables) "
