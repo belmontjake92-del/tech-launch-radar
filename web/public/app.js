@@ -227,8 +227,6 @@ function filtered() {
   return alerts.filter((x) => {
     if (!PASS_GRADES.has(x.grade)) return false; // only coins Claude graded high-end or solid
     if (built && x.built_vs_promised !== built) return false;
-    // "flagged" = an early-buy pattern, or a clean launch Claude graded high-end
-    if (type === "flagged" && labelsOf(x).every((l) => l === "clean") && x.grade !== "high-end") return false;
     if (pad && padOf(x) !== pad) return false;
     if (type && type !== "flagged" && !labelsOf(x).includes(type)) return false;
     if (jito && !x.jito) return false;

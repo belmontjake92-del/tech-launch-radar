@@ -35,7 +35,7 @@ Each launch gets every label that applies:
 | Label | Rule |
 | --- | --- |
 | instant graduation | Dev buy of 75%+ of supply: the dev bought the whole bonding curve and the coin graduates at once |
-| block-0 bundle | A Jito bundle carried buys, or 2+ other wallets bought in the creation block |
+| block-0 bundle | A Jito bundle carried buys, 2+ other wallets bought in the creation block, or one wallet took 5%+ of supply there |
 | early cluster | 3+ other wallets bought 5%+ of supply in blocks 0-5 (about 2 seconds) |
 | big dev buy | Dev buy of 20-75% (fee-exempt bag) |
 | clean | None of the above |
@@ -43,7 +43,7 @@ Each launch gets every label that applies:
 ## What gets through
 
 1. The launch has an early-buy pattern. A clean launch still goes on if it has strong project signals
-   (quality `CLEAN_MIN_QUALITY`, default 3), but it is kept only if Claude grades it **high-end**.
+   (quality `CLEAN_MIN_QUALITY`, default 3), but it is kept only if Claude grades it **high-end** or **solid** (`CLEAN_GRADES`).
    `INCLUDE_CLEAN=1` treats clean launches like the rest.
 2. It is not a copy: the same name within 24 hours is skipped.
 3. Cheap pre-filter (`tech.py`): a real tech word, signs of a project (own site, GitHub repo, X account,
@@ -99,6 +99,10 @@ New project -> Deploy from GitHub repo -> this repo. `railway.json` sets the sta
 | `MIN_QUALITY` | Optional, default 2: project signals needed before Claude is asked |
 | `CLEAN_MIN_QUALITY` | Optional, default 3: project signals a clean launch needs before Claude is asked |
 | `LAUNCHPADS` | Optional, default `pump.fun,raydium,meteora`: which launchpads to watch |
+| `CLEAN_GRADES` | Optional, default `high-end,solid`: grades a clean launch needs to be kept |
+| `SOLO_BLOCK0_PCT` | Optional, default 5: one wallet taking this % of supply in the creation block counts as a block-0 bundle |
+| `SITE_MIN_HITS` | Optional, default 2: specific tech words a coin's own site needs when its description has none |
+| `SERIES_MIN` / `CREATOR_MAX` | Optional, default 3 / 3: numbered-ticker series and per-wallet launches in a day before coins are skipped as spam |
 
 Logs: the service's Deployments -> View logs. A rejected Helius key logs "Helius rejected the API key"
 and the bot stops after a few restarts: fix the variable and redeploy.

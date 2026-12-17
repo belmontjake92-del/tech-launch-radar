@@ -53,6 +53,50 @@ def series_stem(symbol: str) -> str:
     return m.group(1).upper()[:7] if m else ""
 
 
+_VIA = re.compile(r"\b(?:launch(?:ed)?|deploy(?:ed)?|mint(?:ed)?)\s+(?:on|via|using|through|thru|with|from)\s+(?:the\s+)?\$?([A-Za-z0-9][\w.-]*)", re.I)
+
+
+def _norm(x) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(x or "").lower())
+
+
+def _deployer(coin: dict, text: str) -> bool:
+    """Third-party deployer wording, except when the tool named is the coin itself ("every token launched through
+    404" on 404 Protocol's own launchpad)."""
+    own = {n for n in (_norm(coin.get("name")), _norm(coin.get("symbol"))) if len(n) >= 2}
+    host = re.match(r"^(?:https?://)?(?:www\.)?([^/?#:.]+)", str(coin.get("website") or ""), re.I)
+    if host:
+        own.add(_norm(host.group(1)))
+    for m in DEPLOYER.finditer(text):
+        via = _VIA.match(text, m.start())
+        v = _norm(via.group(1)) if via else ""
+        if v and any(v == o or (len(v) >= 3 and (o.startswith(v) or v.startswith(o))) for o in own):
+            continue
+        return True
+    return False
+
+
+# On a coin's own website, loose words ("wallet", "network", "platform"...) show up on meme sites too; only the
+# specific ones count, and it takes two.
+SITE_LOOSE = {"wallet", "smart wallet", "network", "dex", "platform", "app", "apps", "on-chain", "onchain", "engine",
+              "perps", "node", "nodes", "payment", "payments", "privacy", "model", "models", "vault", "vaults", "otc"}
+SITE_MIN_HITS = int(os.environ.get("SITE_MIN_HITS", "2"))
+
+
+def site_hits(coin: dict) -> list[str]:
+    """Specific tech words on the coin's own website (fetched once, kept on the coin for Claude). [] if none/unreachable."""
+    site = str(coin.get("website") or "")
+    if not site or NOT_OWN_SITE.search(site) or LAUNCHPAD_SITE.search(site):
+        return []
+    if "_snapshot" not in coin:
+        import peek
+        coin["_snapshot"] = peek.site_snapshot(site)
+    snap = coin["_snapshot"] or {}
+    text = " ".join(str(snap.get(k) or "") for k in ("title", "description", "text"))
+    hits = sorted({m.group(1).lower() for m in _KW.finditer(text)} - SITE_LOOSE)
+    return hits if len(hits) >= SITE_MIN_HITS else []
+
+
 def keyword_hits(coin: dict) -> list[str]:
     text = " ".join(str(coin.get(k) or "") for k in ("name", "symbol", "description"))
     hits = sorted({m.group(1).lower() for m in _KW.finditer(text)})
@@ -84,7 +128,7 @@ def quality(coin: dict) -> dict:
     if coin.get("telegram"):
         score += 1
         why.append("telegram")
-    if DEPLOYER.search(" ".join([desc, site])):
+    if _deployer(coin, " ".join([desc, site])):
         noise.append("third-party deployer")
     if IMPERSONATION.search(" ".join([str(coin.get("name") or ""), desc])):
         noise.append("claims to be official")
@@ -183,7 +227,15 @@ def prefilter(coin: dict) -> tuple[bool, list[str], dict]:
     """Cheap gate before Claude: a tech word, signs of a real project, and none of the common noise."""
     hits = keyword_hits(coin)
     q = quality(coin)
-    return bool(hits) and q["score"] >= MIN_QUALITY and not q["noise"], hits, q
+    if q["noise"] or q["score"] < MIN_QUALITY:
+        return False, hits, q
+    if not hits:
+        sh = site_hits(coin)  # no tech words in the description: read the coin's own site (no AI)
+        if sh:
+            hits = [f"site:{h}" for h in sh]
+            q["score"] += 1
+            q["why"].append("tech words on site")
+    return bool(hits), hits, q
 
 
 def classify(coin: dict) -> dict:
@@ -197,7 +249,7 @@ def classify(coin: dict) -> dict:
     payload["keyword_hits"] = hits
     payload["quality_signals"] = q["why"]
     if coin.get("website"):
-        payload["website_snapshot"] = peek.site_snapshot(coin["website"])
+        payload["website_snapshot"] = coin["_snapshot"] if "_snapshot" in coin else peek.site_snapshot(coin["website"])
     gh = peek.github_info(" ".join(str(coin.get(k) or "") for k in ("website", "twitter", "description")))
     if gh:
         payload["github_repo"] = gh

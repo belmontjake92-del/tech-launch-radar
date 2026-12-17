@@ -54,6 +54,8 @@ ALERT_CLEAN_DISCORD = os.environ.get("ALERT_CLEAN_DISCORD", "") == "1"
 INCLUDE_CLEAN = os.environ.get("INCLUDE_CLEAN", "") == "1"
 # ...but a clean launch with real project signals still goes to Claude, and is kept only if graded high-end
 CLEAN_MIN_QUALITY = int(os.environ.get("CLEAN_MIN_QUALITY", "3"))
+# grades a clean launch needs to be kept ("high-end" only was too strict: real early products grade "solid")
+CLEAN_GRADES = set(os.environ.get("CLEAN_GRADES", "high-end,solid").split(","))
 NAMES_SEEN: dict[str, float] = {}  # name/ticker -> first seen; repeats within a day are copy launches
 DRY_RUN = "--dry-run" in sys.argv
 STATS = {"started": int(time.time() * 1000), "creates": 0, "seen": 0, "errors": 0, "candidates": 0, "claude_calls": 0, "bundled": 0, "tech": 0,
@@ -211,6 +213,7 @@ def has_jito_tip(t):
 
 
 EARLY_SLOTS = 5          # "early" = creation block plus the next 5 (about 2 seconds)
+SOLO_BLOCK0_PCT = float(os.environ.get("SOLO_BLOCK0_PCT", "5"))  # one wallet taking this much in block 0 = bundle
 INSTANT_GRAD_PCT = 75    # dev buy that takes (nearly) the whole bonding curve: the coin graduates at once
 BIG_DEV_PCT = 20         # dev buys are exempt from the block-0 fee, so bundlers load the dev wallet instead
 CLUSTER_WALLETS, CLUSTER_PCT = 3, 5.0
@@ -222,7 +225,7 @@ def launch_labels(r):
     labels = []
     if r["dev_pct"] >= INSTANT_GRAD_PCT:
         labels.append("instant graduation")
-    if r["jito_bundle_pct"] > 0 or r["block0_buyers"] >= 2:
+    if r["jito_bundle_pct"] > 0 or r["block0_buyers"] >= 2 or (r["block0_buyers"] == 1 and r["bundle_pct"] >= SOLO_BLOCK0_PCT):
         labels.append("block-0 bundle")
     elif r["early_buyers"] >= CLUSTER_WALLETS and r["early_pct"] >= CLUSTER_PCT:
         labels.append("early cluster")
@@ -417,7 +420,7 @@ async def handle(sig, logs, pad="pump.fun"):
     clean = not b["bundled"]
     if not clean and b["bundle_pct"] < MIN_BUNDLE_PCT:
         return
-    ok, hits, q = prefilter(coin)
+    ok, hits, q = await run(prefilter, coin)
     if not ok:
         return
     if spam:
@@ -435,7 +438,7 @@ async def handle(sig, logs, pad="pump.fun"):
     log(f"   candidate {pad} {'clean ' if clean else ''}{ev['symbol'][:12]} -> {verdict.get('grade')} ({verdict['method']}): {verdict['reason'][:90]}")
     if not verdict["is_tech"]:
         return
-    if strict_clean and verdict.get("grade") != "high-end":
+    if strict_clean and verdict.get("grade") not in CLEAN_GRADES:
         return
     # serious red flags (impersonation, launched off someone else's tweet or repo, third-party deployer, dead or
     # copied product, honeypot): not shown anywhere
