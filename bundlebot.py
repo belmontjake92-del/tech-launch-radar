@@ -19,7 +19,7 @@ import websockets
 
 import rpc
 from meta import fetch_json, image_url
-from tech import classify, prefilter
+from tech import classify, prefilter, series_stem
 import webui as web_site
 
 PUMP_MINT_AUTHORITY = "TSLvdd1pWpHVjahSpsvCXUbgwsL3JAcvokwaKt1eokM"  # signs every Pump.fun create, no trades
@@ -340,6 +340,35 @@ def platform_link(pad, mint):
             "meteora": ("Jupiter", f"https://jup.ag/tokens/{mint}")}.get(pad, ("DexScreener", f"https://dexscreener.com/solana/{mint}"))
 
 
+SERIES_SEEN: dict[str, dict[str, float]] = {}    # ticker stem -> {ticker: first seen}
+CREATORS_SEEN: dict[str, dict[str, float]] = {}  # launching wallet -> {mint: first seen}
+SERIES_MIN = int(os.environ.get("SERIES_MIN", "3"))      # 3rd numbered coin of one stem in a day = spam series
+CREATOR_MAX = int(os.environ.get("CREATOR_MAX", "3"))    # a wallet's 3rd launch in a day = serial launcher
+
+
+def spam_family(mint: str, symbol: str, creator: str, pad: str, now: float) -> str:
+    """Reason text if this coin is part of a spam family seen in the last 24h, else ''. Remembers the coin.
+    Serial-launcher check is Pump.fun only: elsewhere the paying wallet can be the platform's."""
+    reasons = []
+    stem = series_stem(symbol)
+    if stem:
+        seen = {k: t for k, t in SERIES_SEEN.get(stem, {}).items() if now - t < 86400}
+        seen.setdefault(str(symbol).upper(), now)
+        SERIES_SEEN[stem] = seen
+        if len(seen) >= SERIES_MIN:
+            reasons.append(f"numbered series {stem}* ({len(seen)} today)")
+    if creator and pad == "pump.fun":
+        seen = {k: t for k, t in CREATORS_SEEN.get(creator, {}).items() if now - t < 86400}
+        seen.setdefault(mint, now)
+        CREATORS_SEEN[creator] = seen
+        if len(seen) >= CREATOR_MAX:
+            reasons.append(f"wallet launched {len(seen)} coins today")
+    for d in (SERIES_SEEN, CREATORS_SEEN):
+        if len(d) > 200_000:
+            d.clear()
+    return "; ".join(reasons)
+
+
 async def handle(sig, logs, pad="pump.fun"):
     ev = parse_create_event(logs) if pad == "pump.fun" else None
     if pad == "pump.fun" and not ev:
@@ -374,6 +403,9 @@ async def handle(sig, logs, pad="pump.fun"):
             "website": j.get("website"), "telegram": j.get("telegram"), "image": image_url(j.get("image"))}
     # copy launches: the same name or ticker again within a day
     now = time.time()
+    # spam families: numbered series (SNOWBALL61, SNOWBALL62...) and wallets that launch coin after coin
+    # (CLANKERPAD bots...). Every launch is counted; the coin is dropped below, before any AI call.
+    spam = spam_family(mint, ev["symbol"], creator, pad, now)
     k = re.sub(r"[^a-z0-9]", "", ev["name"].lower())
     copy = bool(k) and now - NAMES_SEEN.get(k, 0) < 86400
     if k and not copy:
@@ -387,6 +419,10 @@ async def handle(sig, logs, pad="pump.fun"):
         return
     ok, hits, q = prefilter(coin)
     if not ok:
+        return
+    if spam:
+        STATS["spam"] = STATS.get("spam", 0) + 1
+        log(f"   spam {pad} {ev['symbol'][:12]}: {spam}")
         return
     # clean launches only reach Claude with strong project signals, and are kept only if graded high-end
     strict_clean = clean and not INCLUDE_CLEAN
@@ -429,7 +465,7 @@ async def heartbeat():
     while True:
         by = " ".join(f"{k} {v}" for k, v in STATS["creates_by_launchpad"].items())
         log(f"status · creates {STATS['creates']} ({by}) · analysed {STATS['seen']} · pattern {STATS['bundled']} · "
-            f"candidates {STATS['candidates']} · claude {STATS['claude_calls']} · "
+            f"spam skipped {STATS.get('spam', 0)} · candidates {STATS['candidates']} · claude {STATS['claude_calls']} · "
             f"tech {STATS['tech']} · errors {STATS['errors']} · in flight {len(TASKS)}")
         if not DRY_RUN:
             await run(web_site.post_heartbeat, dict(STATS))

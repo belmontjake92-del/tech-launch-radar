@@ -33,15 +33,24 @@ TECH_DOMAINS = re.compile(r"github\.com|gitbook|\.ai(?:/|$)|\.dev(?:/|$)|\.app(?
 # Links that are not the project's own site: socials, video, launchpads, tweet-to-coin deploy tools.
 NOT_OWN_SITE = re.compile(r"(?:^|\.|//)(?:x\.com|twitter\.com|t\.me|telegram\.|youtube\.com|youtu\.be|tiktok\.com|instagram\.com|"
                           r"pump\.fun|dexscreener\.com|j7tracker\.io|track\.tech|usepaid\.app|discord\.gg|linktr\.ee|"
-                          r"reddit\.com|facebook\.com|truthsocial\.com|medium\.com)", re.I)
+                          r"reddit\.com|facebook\.com|truthsocial\.com|medium\.com|"
+                          r"claude\.ai/public|claude\.site|clankerpad\.)", re.I)
 # "Launched with X", "Deployed using https://...", "made on ..." = a third-party deployer, not a tech team
 DEPLOYER = re.compile(r"\b(?:launch(?:ed)?|deploy(?:ed)?|mint(?:ed)?)\s+(?:on|via|using|through|thru|with|from)\b"
-                      r"|j7tracker|track\.tech|uxento|usepaid|discord\.gg/|axiom\.trade", re.I)
+                      r"|j7tracker|track\.tech|uxento|usepaid|discord\.gg/|axiom\.trade"
+                      r"|\bauto[- ]?(?:launched|deployed|spawned)\b|\blaunched automatically\b|\bclankerpad\b", re.I)
 # Launchpads (Pump.fun, Raydium LaunchLab / Bonk.fun, Meteora / Bags / Believe) are where coins live, not deployers;
 # a link to one is just not the project's own site.
 LAUNCHPAD_SITE = re.compile(r"(?:^|\.|//)(?:bonk\.fun|letsbonk\.fun|raydium\.io|bags\.fm|believe\.app|meteora\.ag|moonshot\.)", re.I)
 IMPERSONATION = re.compile(r"\bofficial\b|\bofficial team\b", re.I)
 _STATUS = re.compile(r"/status/\d+", re.I)
+_SERIES = re.compile(r"^\$?([A-Za-z]{3,}?)[-_#]?(\d{1,4})$")
+
+
+def series_stem(symbol: str) -> str:
+    """'SNOWBALL62' / 'SNOWBAL117' -> 'SNOWBAL' (first 7 letters, so cut-off tickers still match). '' if not numbered."""
+    m = _SERIES.match(str(symbol or "").strip())
+    return m.group(1).upper()[:7] if m else ""
 
 
 def keyword_hits(coin: dict) -> list[str]:
