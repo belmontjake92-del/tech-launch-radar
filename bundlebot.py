@@ -18,9 +18,10 @@ from concurrent.futures import ThreadPoolExecutor
 import websockets
 
 import rpc
-from meta import fetch_json, image_url
+from meta import assets, enrich, fetch_json, image_url
 from tech import classify, prefilter, series_stem
 import webui as web_site
+import gradwatch as gw
 
 PUMP_MINT_AUTHORITY = "TSLvdd1pWpHVjahSpsvCXUbgwsL3JAcvokwaKt1eokM"  # signs every Pump.fun create, no trades
 CREATE_EVENT = bytes.fromhex("1b72a94ddeeb6376")
@@ -28,6 +29,9 @@ RAYDIUM_LAUNCHLAB = "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj"  # Raydium Lau
 METEORA_DBC = "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN"        # Meteora Dynamic Bonding Curve (Bags, Believe and others)
 # launchpad -> address to watch; Pump.fun is watched through its mint authority, which only signs creates
 LAUNCHPADS = {"pump.fun": PUMP_MINT_AUTHORITY, "raydium": RAYDIUM_LAUNCHLAB, "meteora": METEORA_DBC}
+PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"  # every Pump.fun trade (busy: only for big-buy watch)
+GRAD_WATCH = os.environ.get("GRAD_WATCH", "1") == "1"         # pre-graduation big-buy alerts
+GRAD_TECH_ONLY = os.environ.get("GRAD_TECH_ONLY", "0") == "1"  # 1 = only alert big buys on coins Claude calls tech
 # Raydium and Meteora programs also carry every trade, so a create is recognised by its instruction name
 CREATE_IX = {
     RAYDIUM_LAUNCHLAB: {"Initialize", "InitializeV2", "InitializeWithToken2022"},
@@ -463,13 +467,123 @@ async def safe_handle(sig, logs, pad="pump.fun"):
         log("error on", sig[:16], type(e).__name__, str(e)[:150].replace(rpc.KEY or "\0", "<key>"))
 
 
+async def handle_grad(sig, ev):
+    """A big buy on an old, quiet coin that is already well up its bonding curve (see gradwatch.py)."""
+    if ev["pad"] == "raydium":
+        t = await run(get_tx, sig)
+        if not t:
+            return
+        ev["mint"] = gw.mint_from_tx(t, ev["tokens"])
+        ev["user"] = t["transaction"]["message"]["accountKeys"][0]["pubkey"]
+        if not ev["mint"]:
+            return
+    mint = ev["mint"]
+    if not gw.cooled(mint, time.time()):
+        return
+    STATS["grad_checked"] = STATS.get("grad_checked", 0) + 1
+    h, hold = await asyncio.gather(run(gw.history, mint, ev["ts"]), run(gw.holders, mint))
+    why = gw.passes(ev, h)
+    g = gw.labels(ev, h, hold)
+    if g["buy_pct"] < gw.MIN_BUY_PCT:
+        why = why or f"buy only {g['buy_pct']}% of supply"
+    if why:
+        log(f"   big buy skipped {mint}: {why}")
+        return
+    a = (await run(assets, [mint]) or [None])[0]
+    if not a:
+        log(f"   big buy {mint}: no metadata")
+        return
+    m = await run(enrich, a)
+    links = (a.get("content") or {}).get("links") or {}
+    coin = {"mint": mint, "creator": "", "name": m.get("name") or "?", "symbol": m.get("symbol") or "?", "launchpad": ev["pad"],
+            "description": m.get("description") or "", "twitter": m.get("twitter"), "website": m.get("website"),
+            "telegram": m.get("telegram"), "image": image_url(links.get("image"))}
+    STATS["candidates"] += 1
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        STATS["claude_calls"] += 1
+    verdict = await run(classify, coin)
+    if GRAD_TECH_ONLY and not verdict["is_tech"]:
+        return
+    if verdict.get("serious_flags"):
+        log(f"   big buy dropped {coin['symbol'][:12]}: serious red flags: {'; '.join(verdict['serious_flags'])[:120]}")
+        return
+    STATS["grad"] = STATS.get("grad", 0) + 1
+    log(f"BIG BUY {ev['pad']} {coin['symbol'][:12]} {g['buy_pct']}% · curve {g['progress_before']}->{g['progress_after']}% · "
+        f"{g['age_days']}d old · {g['quiet_trades']} txs/24h · top10 {g['top10_pct']}% · {mint}")
+    b = {"launch_type": "pre-grad big buy", "labels": ["pre-grad big buy"], "bundled": True, "grad": g,
+         "early_pct": max(0, g["top10_pct"]), "bundle_pct": 0, "dev_pct": 0, "dev_sol": 0, "jito": False}
+    with open("alerts.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"coin": coin, "bundle": b, "tech": verdict, "ts": time.time()}, ensure_ascii=False) + "\n")
+    await run(post_grad_discord, coin, g, verdict)
+    if not DRY_RUN:
+        await run(web_site.post_alert, coin, b, verdict)
+
+
+def post_grad_discord(coin, g, verdict):
+    mint = coin["mint"]
+    pl = platform_link(coin["launchpad"], mint)
+    age = f"{g['age_days']} days" if g["age_known"] else f"{g['age_days']}+ days"
+    embed = {
+        "title": f"Pre-graduation big buy: {coin['name']} (${coin['symbol']})"[:250],
+        "url": pl[1], "color": 0x9B59B6,
+        "description": f"**What it is:** {verdict.get('what_it_is', '')}"[:600],
+        "fields": [
+            {"name": "Buy", "value": f"**{g['buy_pct']}%** of supply" + (f" · {g['buy_sol']} SOL" if g["buy_sol"] else ""), "inline": True},
+            {"name": "Curve", "value": f"{g['progress_before']}% -> **{g['progress_after']}%**", "inline": True},
+            {"name": "Before it", "value": f"{age} old · {g['quiet_trades']} txs in 24h", "inline": True},
+            {"name": "Top 10 holders", "value": f"{g['top10_pct']}% (curve left out)" if g["top10_pct"] >= 0 else "not checked", "inline": True},
+            {"name": "Tech", "value": f"**{verdict.get('grade', 'unrated')}** · {verdict.get('category', '')}"[:1000], "inline": True},
+            {"name": "Links", "value": " · ".join([f"[{pl[0]}]({pl[1]})", f"[Axiom](https://axiom.trade/meme/{mint})",
+                                                    f"[GMGN](https://gmgn.ai/sol/token/{mint})"]), "inline": False},
+            {"name": "Mint", "value": f"`{mint}`", "inline": False},
+        ],
+    }
+    _send_discord(embed)
+
+
+def _send_discord(embed):
+    if DRY_RUN or not WEBHOOK:
+        log("ALERT", json.dumps(embed, ensure_ascii=False)[:1500])
+        return
+    body = json.dumps({"username": "Tech Bundle Bot", "embeds": [embed]}).encode()
+    for _ in range(3):
+        try:
+            urllib.request.urlopen(urllib.request.Request(WEBHOOK, body, {"Content-Type": "application/json",
+                                                                          "User-Agent": "Mozilla/5.0"}), timeout=10)
+            return
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                time.sleep(2)
+                continue
+            log("discord error", e.code)
+            return
+
+
+def grad_events(sig, logs, pad):
+    """Free decode of a trade's logs; starts a check only for buys that pass the size and curve test."""
+    evs = gw.decode_pump(logs) if pad == "pump.fun" else gw.decode_launchlab(logs)
+    for ev in evs:
+        if gw.worth_a_look(ev):
+            t = asyncio.create_task(safe_grad(sig, ev))
+            TASKS.add(t)
+            t.add_done_callback(TASKS.discard)
+
+
+async def safe_grad(sig, ev):
+    try:
+        await handle_grad(sig, ev)
+    except Exception as e:
+        STATS["errors"] += 1
+        log("big-buy error on", sig[:16], type(e).__name__, str(e)[:150].replace(rpc.KEY or "\0", "<key>"))
+
+
 async def heartbeat():
     """Tells the web UI the bot is alive, with running counts, once a minute."""
     while True:
         by = " ".join(f"{k} {v}" for k, v in STATS["creates_by_launchpad"].items())
         log(f"status · creates {STATS['creates']} ({by}) · analysed {STATS['seen']} · pattern {STATS['bundled']} · "
             f"spam skipped {STATS.get('spam', 0)} · candidates {STATS['candidates']} · claude {STATS['claude_calls']} · "
-            f"tech {STATS['tech']} · errors {STATS['errors']} · in flight {len(TASKS)}")
+            f"tech {STATS['tech']} · big buys {STATS.get('grad', 0)}/{STATS.get('grad_checked', 0)} · errors {STATS['errors']} · in flight {len(TASKS)}")
         if not DRY_RUN:
             await run(web_site.post_heartbeat, dict(STATS))
         await asyncio.sleep(60)
@@ -478,18 +592,23 @@ async def heartbeat():
 async def listen(pad):
     """One websocket per launchpad. Pump.fun's feed is creates only; Raydium/Meteora feeds carry trades too,
     so their creates are picked out by instruction name before any RPC call is made."""
-    address = LAUNCHPADS[pad]
+    address = PUMP_PROGRAM if pad == "pump.trades" else LAUNCHPADS[pad]
     while True:
         try:
             async with websockets.connect(WS_URL, ping_interval=20, max_size=None) as ws:
                 await ws.send(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "logsSubscribe",
                                           "params": [{"mentions": [address]}, {"commitment": "confirmed"}]}))
-                log(f"subscribed to {pad} creates")
+                log(f"subscribed to {pad}" + (" (big buys)" if pad == "pump.trades" else " creates"))
                 async for msg in ws:
                     v = json.loads(msg).get("params", {}).get("result", {}).get("value")
                     if not v or v.get("err") or v["signature"] in seen:
                         continue
+                    if pad == "pump.trades":
+                        grad_events(v["signature"], v.get("logs"), "pump.fun")
+                        continue
                     if pad != "pump.fun" and not is_create(address, v.get("logs")):
+                        if pad == "raydium" and GRAD_WATCH:
+                            grad_events(v["signature"], v.get("logs"), "raydium")
                         continue
                     if len(seen) > 50_000:
                         seen.clear()
@@ -519,7 +638,10 @@ async def main():
         f"site={'on' if web_site.ENABLED and not DRY_RUN else 'off'} · min bundle {MIN_BUNDLE_PCT}% · "
         f"clean launches: {'all' if INCLUDE_CLEAN else f'quality >= {CLEAN_MIN_QUALITY} and high-end only'}")
     asyncio.create_task(heartbeat())
-    done, _ = await asyncio.wait([asyncio.create_task(listen(p)) for p in pads], return_when=asyncio.FIRST_COMPLETED)
+    feeds = pads + (["pump.trades"] if GRAD_WATCH and "pump.fun" in pads else [])
+    log(f"pre-graduation big buys: {'on' if GRAD_WATCH else 'off'} · buy >= {gw.MIN_BUY_PCT}% · curve >= {gw.MIN_PROGRESS}% · "
+        f"age >= {gw.MIN_AGE_H}h · <= {gw.QUIET_MAX} txs/24h · {'tech only' if GRAD_TECH_ONLY else 'all coins'}")
+    done, _ = await asyncio.wait([asyncio.create_task(listen(p)) for p in feeds], return_when=asyncio.FIRST_COMPLETED)
     return next(iter(done)).result()
 
 

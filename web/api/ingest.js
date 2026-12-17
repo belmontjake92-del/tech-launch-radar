@@ -6,7 +6,7 @@ import { store, requireStore } from "../lib/store.js";
 const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const BUILT = ["live product", "site or demo only", "just a claim", "unclear"];
 const GRADES = ["high-end", "solid", "low-effort", "not-tech", "unrated"];
-const TYPES = ["instant graduation", "block-0 bundle", "early cluster", "big dev buy", "clean"];
+const TYPES = ["instant graduation", "block-0 bundle", "early cluster", "big dev buy", "pre-grad big buy", "clean"];
 const LAUNCHPADS = ["pump.fun", "raydium", "meteora"];
 
 const str = (v, max) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "");
@@ -30,6 +30,22 @@ function link(v) {
   } catch {
     return "";
   }
+}
+
+// Pre-graduation big buy: numbers only, plus the buyer's address if it looks like one.
+function grad(g) {
+  if (!g || typeof g !== "object") return null;
+  return {
+    buy_pct: num(g.buy_pct, 0, 100),
+    buy_sol: num(g.buy_sol, 0, 1e6),
+    progress_before: num(g.progress_before, 0, 100),
+    progress_after: num(g.progress_after, 0, 100),
+    age_days: num(g.age_days, 0, 1e5),
+    age_known: g.age_known === true,
+    quiet_trades: num(g.quiet_trades, 0, 1e6),
+    top10_pct: num(g.top10_pct, 0, 100),
+    buyer: MINT.test(g.buyer || "") ? g.buyer : "",
+  };
 }
 
 export function cleanAlert(a) {
@@ -66,6 +82,7 @@ export function cleanAlert(a) {
     website: link(a.website),
     telegram: link(a.telegram),
     image: image(a.image),
+    grad: grad(a.grad),
   };
 }
 

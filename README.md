@@ -103,6 +103,11 @@ New project -> Deploy from GitHub repo -> this repo. `railway.json` sets the sta
 | `SOLO_BLOCK0_PCT` | Optional, default 5: one wallet taking this % of supply in the creation block counts as a block-0 bundle |
 | `SITE_MIN_HITS` | Optional, default 2: specific tech words a coin's own site needs when its description has none |
 | `SERIES_MIN` / `CREATOR_MAX` | Optional, default 3 / 3: numbered-ticker series and per-wallet launches in a day before coins are skipped as spam |
+| `GRAD_WATCH` | Optional, default 1: pre-graduation big-buy alerts (adds a Pump.fun trade feed; LaunchLab trades are already in the Raydium feed) |
+| `GRAD_MIN_BUY_PCT` / `GRAD_MIN_PROGRESS` | Optional, default 3 / 50: one buy of at least this % of supply, with the bonding curve at least this % sold after it |
+| `GRAD_MIN_AGE_H` / `GRAD_QUIET_MAX` | Optional, default 12 / 40: coin at least this many hours old, with at most this many transactions in the 24h before the buy |
+| `GRAD_TECH_ONLY` | Optional, default 0: 1 = big-buy alerts only for coins Claude calls tech (0 alerts any coin, still dropping serious red flags) |
+| `GRAD_COOLDOWN_H` | Optional, default 6: one big-buy alert per coin per this many hours |
 
 Logs: the service's Deployments -> View logs. A rejected Helius key logs "Helius rejected the API key"
 and the bot stops after a few restarts: fix the variable and redeploy.
@@ -115,3 +120,12 @@ Security notes:
   inline scripts. Claude is told to treat coin text as data, not instructions.
 - Login is rate limited (8 tries per IP per 15 minutes) and sets an HttpOnly, Secure, SameSite=Strict cookie.
 - The site sends `noindex` and is not meant to be public.
+
+## Pre-graduation big buys
+
+An old, quiet coin that is already well up its bonding curve suddenly takes one large buy, and trading bots tail it
+straight into graduation. Example: TRAORÉ (Raydium LaunchLab via StonkFun) launched Sep 30 with a 47% dev buy split
+across six wallets, sat at ~66% of its curve for a month, took a 6.7% buy on Oct 30 (curve 66% -> 74%), bots followed
+within seconds and it graduated 21 minutes later. `gradwatch.py` decodes every Pump.fun and LaunchLab trade from its
+logs for free, and only buys that pass the size and curve checks cost RPC calls (age, quietness, top holders,
+metadata) and one Claude call for the brief. Meteora DBC trades are not watched yet.

@@ -43,7 +43,7 @@ function ago(ts) {
 
 const risk = (p) => (p > 25 ? "high" : p >= 10 ? "mid" : "low");
 const PASS_GRADES = new Set(["high-end", "solid"]);
-const TYPE_CLASS = { "instant graduation": "t-grad", "block-0 bundle": "t-b0", "early cluster": "t-cluster", "big dev buy": "t-dev", clean: "t-clean" };
+const TYPE_CLASS = { "instant graduation": "t-grad", "block-0 bundle": "t-b0", "early cluster": "t-cluster", "big dev buy": "t-dev", "pre-grad big buy": "t-pregrad", clean: "t-clean" };
 const PAD = {
   "pump.fun": ["pump.fun", (m) => `https://pump.fun/coin/${m}`],
   raydium: ["Raydium", (m) => `https://raydium.io/launchpad/token/?mint=${m}`],
@@ -120,10 +120,17 @@ function details(x) {
   if (minor.length) d.append(el("p", "flags", `Red flags: ${minor.join(" · ")}`));
   const facts = el("dl", "facts");
   const fact = (k, v) => facts.append(el("dt", "", k), el("dd", "", v));
-  fact("Dev buy", `${fmt(x.dev_pct)}% · ${fmt(x.dev_sol, 3)} SOL`);
-  fact("Block 0", `${fmt(x.bundle_pct)}% · ${fmt(x.block0_buyers, 0)} wallets · ${fmt(x.bundle_sol)} SOL`);
-  if (typeof x.early_buyers === "number") fact("Blocks 0–5", `${fmt(x.early_pct)}% · ${fmt(x.early_buyers, 0)} wallets · ${fmt(x.early_sol)} SOL`);
-  fact("Jito", x.jito ? `yes · ${fmt(x.bundle_txs, 0)} txs · tip ${fmt(x.tip_sol, 4)}` : "no");
+  if (x.grad) {
+    const g = x.grad;
+    fact("Big buy", `${fmt(g.buy_pct)}% of supply${g.buy_sol ? ` · ${fmt(g.buy_sol, 2)} SOL` : ""}`);
+    fact("Curve", `${fmt(g.progress_before, 1)}% → ${fmt(g.progress_after, 1)}%`);
+    fact("Before it", `${fmt(g.age_days, 1)}${g.age_known ? "" : "+"} days old · ${fmt(g.quiet_trades, 0)} txs in 24h`);
+    fact("Top 10 holders", `${fmt(g.top10_pct, 1)}% (curve left out)`);
+  }
+  if (!x.grad) fact("Dev buy", `${fmt(x.dev_pct)}% · ${fmt(x.dev_sol, 3)} SOL`);
+  if (!x.grad) fact("Block 0", `${fmt(x.bundle_pct)}% · ${fmt(x.block0_buyers, 0)} wallets · ${fmt(x.bundle_sol)} SOL`);
+  if (!x.grad && typeof x.early_buyers === "number") fact("Blocks 0–5", `${fmt(x.early_pct)}% · ${fmt(x.early_buyers, 0)} wallets · ${fmt(x.early_sol)} SOL`);
+  if (!x.grad) fact("Jito", x.jito ? `yes · ${fmt(x.bundle_txs, 0)} txs · tip ${fmt(x.tip_sol, 4)}` : "no");
   d.append(facts);
   const more = el("div", "links");
   for (const [l, h] of [[PAD[padOf(x)][0], PAD[padOf(x)][1](x.mint)], ["Solscan", `https://solscan.io/token/${x.mint}`]]) more.append(a(l, h));
@@ -172,7 +179,8 @@ function row(x) {
   l2.append(el("span", `tag pad p-${padOf(x).split(".")[0]}`, PAD[padOf(x)][0]));
   for (const lb of labelsOf(x)) l2.append(el("span", `tag type ${TYPE_CLASS[lb] || "t-clean"}`, lb));
 
-  mid.append(l1, l2, el("p", "brief", x.what_it_is || "No description."));
+  if (x.grad) mid.append(l1, l2, el("p", "brief pregrad", `Big buy ${fmt(x.grad.buy_pct)}% · curve ${fmt(x.grad.progress_before, 0)}% → ${fmt(x.grad.progress_after, 0)}% · ${fmt(x.grad.age_days, 0)}${x.grad.age_known ? "" : "+"}d quiet`), el("p", "brief", x.what_it_is || "No description."));
+  else mid.append(l1, l2, el("p", "brief", x.what_it_is || "No description."));
   const serious = seriousOf(x);
   const minor = (Array.isArray(x.red_flags) ? x.red_flags : []).filter((f) => !serious.includes(f));
   if (serious.length || minor.length) {
@@ -185,8 +193,8 @@ function row(x) {
 
   const right = el("div", "right");
   const b = el("div", "bundled");
-  b.append(el("span", "pct", `${fmt(pct, 1)}%`), el("span", "lbl", "bundled"));
-  b.title = "Share of supply bought by other wallets in blocks 0–5";
+  b.append(el("span", "pct", `${fmt(pct, 1)}%`), el("span", "lbl", x.grad ? "top 10" : "bundled"));
+  b.title = x.grad ? "Share of supply held by the 10 biggest wallets (curve left out)" : "Share of supply bought by other wallets in blocks 0–5";
   const btns = el("div", "btns");
   for (const [l, h] of [["Axiom", `https://axiom.trade/meme/${x.mint}`], ["GMGN", `https://gmgn.ai/sol/token/${x.mint}`]]) {
     const n = a(l, h);
@@ -225,7 +233,8 @@ function filtered() {
   const hi = pctInput("f-max", 100);
   hiddenSerious = 0;
   return alerts.filter((x) => {
-    if (!PASS_GRADES.has(x.grade)) return false; // only coins Claude graded high-end or solid
+    // only coins Claude graded high-end or solid; pre-graduation big buys show whatever the coin is
+    if (!PASS_GRADES.has(x.grade) && !x.grad) return false;
     if (built && x.built_vs_promised !== built) return false;
     if (pad && padOf(x) !== pad) return false;
     if (type && type !== "flagged" && !labelsOf(x).includes(type)) return false;
