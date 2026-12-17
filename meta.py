@@ -11,6 +11,12 @@ def assets(mints):
 GATEWAYS=["https://ipfs.filebase.io/ipfs/","https://4everland.io/ipfs/","https://gateway.pinata.cloud/ipfs/"]
 DEAD_GATEWAYS=re.compile(r"^https?://(?:[a-z0-9-]+\.)*(?:ipfs\.io|dweb\.link|cloudflare-ipfs\.com)/",re.I)
 _CID=re.compile(r"(?:/ipfs/|^ipfs://)([A-Za-z0-9]{40,})")
+def image_url(uri):
+    """Picture address the site can show: IPFS pictures through a working gateway, other https as is, else ''."""
+    if not isinstance(uri,str) or len(uri)>400: return ""
+    m=_CID.search(uri)
+    if m: return GATEWAYS[0]+m.group(1)+uri[m.end():].split("?")[0][:100]
+    return uri if uri.startswith("https://") else ""
 def fetch_json(uri):
     if not uri: return {}
     m=_CID.search(uri)

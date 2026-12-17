@@ -11,6 +11,17 @@ const LAUNCHPADS = ["pump.fun", "raydium", "meteora"];
 
 const str = (v, max) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "");
 const num = (v, lo = 0, hi = 1e9) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0);
+const flagList = (v) => (Array.isArray(v) ? v.filter((f) => typeof f === "string").slice(0, 6).map((f) => str(f, 80)) : []);
+// Picture shown on the site: https only (no http, data: or javascript:), no credentials in the address.
+function image(v) {
+  const s = str(v, 400);
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" && !u.username && !u.password ? u.href : "";
+  } catch {
+    return "";
+  }
+}
 function link(v) {
   const s = str(v, 300);
   try {
@@ -32,7 +43,8 @@ export function cleanAlert(a) {
     built_vs_promised: BUILT.includes(a.built_vs_promised) ? a.built_vs_promised : "unclear",
     category: str(a.category, 40),
     grade: GRADES.includes(a.grade) ? a.grade : "unrated",
-    red_flags: Array.isArray(a.red_flags) ? a.red_flags.filter((f) => typeof f === "string").slice(0, 6).map((f) => str(f, 80)) : [],
+    red_flags: flagList(a.red_flags),
+    serious_flags: flagList(a.serious_flags),
     reason: str(a.reason, 300),
     method: a.method === "claude" ? "claude" : "keywords",
     bundle_pct: num(a.bundle_pct, 0, 100),
@@ -53,6 +65,7 @@ export function cleanAlert(a) {
     twitter: link(a.twitter),
     website: link(a.website),
     telegram: link(a.telegram),
+    image: image(a.image),
   };
 }
 

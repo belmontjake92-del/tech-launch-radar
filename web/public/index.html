@@ -13,7 +13,7 @@
   <section id="login" class="login" hidden>
     <form id="login-form" class="login-card">
       <div class="brand"><span class="sweep"></span>Tech Launch Radar</div>
-      <p class="muted">High-end tech launches on Pump.fun, seconds after they go live: early-buy pattern plus a real project, judged by Claude.</p>
+      <p class="muted">High-end tech launches on Pump.fun, Raydium and Meteora, seconds after they go live: early-buy pattern plus a real project, judged by Claude.</p>
       <label for="pw">Password</label>
       <input id="pw" type="password" autocomplete="current-password" required>
       <button type="submit">Enter</button>
@@ -59,10 +59,18 @@
         <option value="raydium">Raydium</option>
         <option value="meteora">Meteora</option>
       </select>
+      <div class="range" role="group" aria-label="Bundled supply range">
+        <span class="range-k">Bundled %</span>
+        <input id="f-min" type="number" min="0" max="100" step="0.5" placeholder="min" inputmode="decimal" aria-label="Minimum bundled percent">
+        <span class="range-dash">–</span>
+        <input id="f-max" type="number" min="0" max="100" step="0.5" placeholder="max" inputmode="decimal" aria-label="Maximum bundled percent">
+      </div>
       <label class="check"><input id="f-jito" type="checkbox"> Jito only</label>
+      <label class="check" title="Impersonation, not the real team, third-party deployer, dead or copied product, honeypot or hidden taxes"><input id="f-serious" type="checkbox"> Show serious red flags</label>
       <label class="check"><input id="f-sound" type="checkbox"> Sound on new</label>
     </section>
 
+    <p id="count" class="count"></p>
     <p id="empty" class="empty" hidden>No tech launches yet. New ones appear here within seconds.</p>
     <ol id="feed" class="feed"></ol>
   </main>

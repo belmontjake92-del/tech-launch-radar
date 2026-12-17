@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 import websockets
 
 import rpc
-from meta import fetch_json
+from meta import fetch_json, image_url
 from tech import classify, prefilter
 import webui as web_site
 
@@ -371,7 +371,7 @@ async def handle(sig, logs, pad="pump.fun"):
         f" · 0-{EARLY_SLOTS} {b['early_pct']:5}% {b['early_buyers']}w · jito={b['jito']} {mint}")
     coin = {"mint": mint, "creator": creator, "name": ev["name"], "symbol": ev["symbol"], "launchpad": pad,
             "description": (j.get("description") or "")[:500], "twitter": j.get("twitter"),
-            "website": j.get("website"), "telegram": j.get("telegram")}
+            "website": j.get("website"), "telegram": j.get("telegram"), "image": image_url(j.get("image"))}
     # copy launches: the same name or ticker again within a day
     now = time.time()
     k = re.sub(r"[^a-z0-9]", "", ev["name"].lower())
@@ -405,7 +405,8 @@ async def handle(sig, logs, pad="pump.fun"):
     STATS["by_launchpad"][pad] = STATS["by_launchpad"].get(pad, 0) + 1
     with open("alerts.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"coin": coin, "bundle": b, "tech": verdict, "ts": time.time()}, ensure_ascii=False) + "\n")
-    if b["bundled"] or ALERT_CLEAN_DISCORD or verdict.get("grade") == "high-end":
+    # serious red flags (impersonation, not the real team, third-party deployer...): site only, hidden there by default
+    if not verdict.get("serious_flags") and (b["bundled"] or ALERT_CLEAN_DISCORD or verdict.get("grade") == "high-end"):
         await run(post_discord, coin, b, verdict)
     if not DRY_RUN:
         await run(web_site.post_alert, coin, b, verdict)
