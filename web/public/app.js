@@ -80,20 +80,32 @@ function icon(kind, href, label) {
   return e;
 }
 
+// IPFS logos: if one gateway refuses (busy or rate-limited), try the next.
+const IPFS_GATEWAYS = ["https://ipfs.filebase.io/ipfs/", "https://4everland.io/ipfs/", "https://gateway.pinata.cloud/ipfs/"];
+function logoSources(src) {
+  const m = /\/ipfs\/([A-Za-z0-9]{40,}.*)$/.exec(src);
+  return m ? [src, ...IPFS_GATEWAYS.map((g) => g + m[1]).filter((u) => u !== src)] : [src];
+}
+
 function avatar(x) {
   const box = el("div", "pic");
   const letter = el("span", "letter", (x.symbol || x.name || "?").slice(0, 1).toUpperCase());
   box.append(letter);
   const src = safeHref(x.image);
   if (src && src.startsWith("https://")) {
+    const tries = logoSources(src);
     const img = new Image();
     img.alt = "";
     img.loading = "lazy";
     img.decoding = "async";
     img.referrerPolicy = "no-referrer";
     img.addEventListener("load", () => letter.remove());
-    img.addEventListener("error", () => img.remove());
-    img.src = src;
+    img.addEventListener("error", () => {
+      tries.shift();
+      if (tries.length) setTimeout(() => { img.src = tries[0]; }, 400);
+      else img.remove();
+    });
+    img.src = tries[0];
     box.append(img);
   }
   return box;
@@ -161,6 +173,15 @@ function row(x) {
   for (const lb of labelsOf(x)) l2.append(el("span", `tag type ${TYPE_CLASS[lb] || "t-clean"}`, lb));
 
   mid.append(l1, l2, el("p", "brief", x.what_it_is || "No description."));
+  const serious = seriousOf(x);
+  const minor = (Array.isArray(x.red_flags) ? x.red_flags : []).filter((f) => !serious.includes(f));
+  if (serious.length || minor.length) {
+    const fl = el("p", "rowflags");
+    fl.title = [...serious, ...minor].join("\n");
+    if (serious.length) fl.append(el("span", "s", `⚠ ${serious.join(" · ")}`));
+    if (minor.length) fl.append(el("span", "m", `${serious.length ? " · " : "⚑ "}${minor.join(" · ")}`));
+    mid.append(fl);
+  }
 
   const right = el("div", "right");
   const b = el("div", "bundled");
@@ -200,7 +221,6 @@ function filtered() {
   const type = $("f-type").value;
   const pad = $("f-pad").value;
   const jito = $("f-jito").checked;
-  const showSerious = $("f-serious").checked;
   const lo = pctInput("f-min", 0);
   const hi = pctInput("f-max", 100);
   hiddenSerious = 0;
@@ -215,7 +235,7 @@ function filtered() {
     const p = earlyPct(x);
     if (p < lo || p > hi) return false;
     if (q && !`${x.name} ${x.symbol} ${x.what_it_is} ${x.category} ${x.mint}`.toLowerCase().includes(q)) return false;
-    if (!showSerious && seriousOf(x).length) { hiddenSerious++; return false; }
+    if (seriousOf(x).length) { hiddenSerious++; return false; } // impersonation, someone else's tweet or repo, etc.
     return true;
   });
 }
@@ -232,7 +252,7 @@ function render(fresh = new Set()) {
       return r;
     })
   );
-  $("count").textContent = `${list.length} shown` + (hiddenSerious ? ` · ${hiddenSerious} hidden for serious red flags` : "");
+  $("count").textContent = `${list.length} shown` + (hiddenSerious ? ` · ${hiddenSerious} removed for serious red flags` : "");
   $("empty").hidden = list.length > 0;
   $("empty").textContent = alerts.some((x) => PASS_GRADES.has(x.grade)) ? "Nothing matches these filters." : "No high-end tech launches yet. Expect a handful a day; new ones appear here within seconds.";
 }
@@ -333,7 +353,7 @@ $("logout").addEventListener("click", async () => {
   showLogin();
 });
 
-for (const id of ["q", "f-built", "f-type", "f-pad", "f-jito", "f-serious", "f-min", "f-max"]) $(id).addEventListener("input", () => render());
+for (const id of ["q", "f-built", "f-type", "f-pad", "f-jito", "f-min", "f-max"]) $(id).addEventListener("input", () => render());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) document.title = "Tech Launch Radar"; });
 setInterval(() => document.querySelectorAll("time.when").forEach((t) => (t.textContent = ago(Number(t.dataset.ts)))), 5000);
 

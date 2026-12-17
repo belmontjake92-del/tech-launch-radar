@@ -401,12 +401,16 @@ async def handle(sig, logs, pad="pump.fun"):
         return
     if strict_clean and verdict.get("grade") != "high-end":
         return
+    # serious red flags (impersonation, launched off someone else's tweet or repo, third-party deployer, dead or
+    # copied product, honeypot): not shown anywhere
+    if verdict.get("serious_flags"):
+        log(f"   dropped {ev['symbol'][:12]}: serious red flags: {'; '.join(verdict['serious_flags'])[:120]}")
+        return
     STATS["tech"] += 1
     STATS["by_launchpad"][pad] = STATS["by_launchpad"].get(pad, 0) + 1
     with open("alerts.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"coin": coin, "bundle": b, "tech": verdict, "ts": time.time()}, ensure_ascii=False) + "\n")
-    # serious red flags (impersonation, not the real team, third-party deployer...): site only, hidden there by default
-    if not verdict.get("serious_flags") and (b["bundled"] or ALERT_CLEAN_DISCORD or verdict.get("grade") == "high-end"):
+    if b["bundled"] or ALERT_CLEAN_DISCORD or verdict.get("grade") == "high-end":
         await run(post_discord, coin, b, verdict)
     if not DRY_RUN:
         await run(web_site.post_alert, coin, b, verdict)

@@ -109,6 +109,10 @@ main { max-width: 1180px; margin: 0 auto; padding: 20px; }
 .btn + .btn:hover { border-color: var(--accent); color: var(--accent); }
 
 .details { padding: 0 14px 14px 92px; display: grid; gap: 10px; }
+.rowflags { margin: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rowflags .s { color: var(--high); font-weight: 600; }
+.rowflags .m { color: #d98a52; }
+.row.open .rowflags { white-space: normal; }
 .brief-full { margin: 0; color: #c9d3dd; }
 .tag.sflag { color: var(--high); border-color: rgba(255, 93, 108, 0.5); background: rgba(255, 93, 108, 0.08); font-weight: 600; }
 .flags.serious { font-weight: 600; }
