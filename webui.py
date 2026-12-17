@@ -42,7 +42,7 @@ def post_alert(coin: dict, b: dict, verdict: dict) -> bool:
         "tip_sol": b.get("tip_sol"), "jito_bundle_pct": b.get("jito_bundle_pct"), "dev_pct": b.get("dev_pct"),
         "dev_sol": b.get("dev_sol"), "block0_buyers": b.get("block0_buyers"), "bundle_sol": b.get("bundle_sol"),
         "early_buyers": b.get("early_buyers"), "early_pct": b.get("early_pct"), "early_sol": b.get("early_sol"),
-        "launch_type": b.get("launch_type"), "labels": b.get("labels"),
+        "launch_type": b.get("launch_type"), "labels": b.get("labels"), "launchpad": coin.get("launchpad", "pump.fun"),
         "twitter": coin.get("twitter"), "website": coin.get("website"), "telegram": coin.get("telegram"),
     }})
 

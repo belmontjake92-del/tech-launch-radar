@@ -18,6 +18,14 @@ KEYWORDS = [
     "depin", "trading bot", "copytrade", "scanner", "algorithm", "quant", "testnet", "mainnet", "beta access",
     # hardware / frontier
     "robot", "robots", "robotics", "humanoid", "semiconductor", "quantum computing", "satellite", "drone", "hardware",
+    # added after the 2026-12-17 backtest: words the tech coins that ran actually used
+    "model", "models", "language model", "open-weight", "open-weights", "open weights", "weights", "claude",
+    "launchpad", "launch platform", "app", "apps", "web app", "webapp", "mobile app", "chat app", "platform",
+    "quantum", "post-quantum", "quantum-resistant", "cryptography", "encryption", "privacy", "security layer",
+    "cybersecurity", "wallet", "smart wallet", "vault", "vaults", "smart contract", "on-chain", "onchain",
+    "ordinals", "rune", "runes", "inscription", "inscriptions", "bitcoin-native", "market maker", "mev",
+    "payments", "payment", "offramp", "off-ramp", "otc", "dex", "perps", "bridge", "framework", "cli", "devtool",
+    "engine", "network", "node", "nodes",
 ]
 _KW = re.compile(r"(?<![a-z0-9])(" + "|".join(re.escape(k) for k in KEYWORDS) + r")(?![a-z0-9])", re.I)
 TECH_DOMAINS = re.compile(r"github\.com|gitbook|\.ai(?:/|$)|\.dev(?:/|$)|\.app(?:/|$)|\.tech(?:/|$)|docs\.", re.I)
@@ -28,7 +36,10 @@ NOT_OWN_SITE = re.compile(r"(?:^|\.|//)(?:x\.com|twitter\.com|t\.me|telegram\.|y
                           r"reddit\.com|facebook\.com|truthsocial\.com|medium\.com)", re.I)
 # "Launched with X", "Deployed using https://...", "made on ..." = a third-party deployer, not a tech team
 DEPLOYER = re.compile(r"\b(?:launch(?:ed)?|deploy(?:ed)?|mint(?:ed)?)\s+(?:on|via|using|through|thru|with|from)\b"
-                      r"|j7tracker|track\.tech|uxento|usepaid|discord\.gg/|axiom\.trade|bonk\.fun|letsbonk|bags\.fm|moonshot|believe\.app", re.I)
+                      r"|j7tracker|track\.tech|uxento|usepaid|discord\.gg/|axiom\.trade", re.I)
+# Launchpads (Pump.fun, Raydium LaunchLab / Bonk.fun, Meteora / Bags / Believe) are where coins live, not deployers;
+# a link to one is just not the project's own site.
+LAUNCHPAD_SITE = re.compile(r"(?:^|\.|//)(?:bonk\.fun|letsbonk\.fun|raydium\.io|bags\.fm|believe\.app|meteora\.ag|moonshot\.)", re.I)
 IMPERSONATION = re.compile(r"\bofficial\b|\bofficial team\b", re.I)
 _STATUS = re.compile(r"/status/\d+", re.I)
 
@@ -49,7 +60,7 @@ def quality(coin: dict) -> dict:
     desc = " ".join(str(coin.get("description") or "").split())
     text = " ".join([desc, site, tw])
     score, why, noise = 0, [], []
-    if site and not NOT_OWN_SITE.search(site):
+    if site and not NOT_OWN_SITE.search(site) and not LAUNCHPAD_SITE.search(site):
         score += 2
         why.append("own site")
     if re.search(r"github\.com/[^/\s]+/[^/\s]+", text, re.I):

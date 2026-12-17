@@ -1,12 +1,12 @@
 # Tech Launch Radar
 
-Watches every Pump.fun launch as it happens, measures how much of the supply was bundled in block 0
+Watches every Pump.fun, Raydium LaunchLab (Bonk.fun) and Meteora DBC (Bags, Believe…) launch as it happens, measures how much of the supply was bundled in block 0
 (Jito bundles and same-slot buys), and flags the **tech** launches with a short brief of what each coin is.
 Alerts go to a password-protected web UI on Vercel (stored in Supabase) and, optionally, to Discord.
 The bot runs on Railway.
 
 ```
-Pump.fun create (Helius websocket)
+Pump.fun / Raydium LaunchLab / Meteora DBC create (one Helius websocket each)
   -> early-buy analysis: dev buy, Jito bundle, buys in blocks 0-5 -> launch type
   -> metadata + tech check (Claude, or keywords without a key)
   -> web UI (/api/ingest)  +  Discord webhook
@@ -42,7 +42,9 @@ Each launch gets every label that applies:
 
 ## What gets through
 
-1. The launch has an early-buy pattern (not clean). Set `INCLUDE_CLEAN=1` to look at clean launches too.
+1. The launch has an early-buy pattern. A clean launch still goes on if it has strong project signals
+   (quality `CLEAN_MIN_QUALITY`, default 3), but it is kept only if Claude grades it **high-end**.
+   `INCLUDE_CLEAN=1` treats clean launches like the rest.
 2. It is not a copy: the same name within 24 hours is skipped.
 3. Cheap pre-filter (`tech.py`): a real tech word, signs of a project (own site, GitHub repo, X account,
    real description; `MIN_QUALITY`, default 2), and no noise (tweet-bot deploys, "Official" impersonation).
@@ -95,6 +97,8 @@ New project -> Deploy from GitHub repo -> this repo. `railway.json` sets the sta
 | `MIN_BUNDLE_PCT` | Optional, default 0 |
 | `INCLUDE_CLEAN` | Optional: `1` also checks launches with no early-buy pattern |
 | `MIN_QUALITY` | Optional, default 2: project signals needed before Claude is asked |
+| `CLEAN_MIN_QUALITY` | Optional, default 3: project signals a clean launch needs before Claude is asked |
+| `LAUNCHPADS` | Optional, default `pump.fun,raydium,meteora`: which launchpads to watch |
 
 Logs: the service's Deployments -> View logs. A rejected Helius key logs "Helius rejected the API key"
 and the bot stops after a few restarts: fix the variable and redeploy.

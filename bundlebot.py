@@ -1,4 +1,4 @@
-"""Live Pump.fun launch watcher: detects block-0 (Jito) bundles, keeps tech launches, pings Discord.
+"""Live launch watcher for Pump.fun, Raydium LaunchLab and Meteora DBC: early-buy patterns + tech filter + Claude grade.
 
 Run:  python bundlebot.py            (live)
       python bundlebot.py --dry-run  (print alerts instead of posting to Discord)
@@ -24,6 +24,20 @@ import webui as web_site
 
 PUMP_MINT_AUTHORITY = "TSLvdd1pWpHVjahSpsvCXUbgwsL3JAcvokwaKt1eokM"  # signs every Pump.fun create, no trades
 CREATE_EVENT = bytes.fromhex("1b72a94ddeeb6376")
+RAYDIUM_LAUNCHLAB = "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj"  # Raydium LaunchLab (Bonk.fun and others)
+METEORA_DBC = "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN"        # Meteora Dynamic Bonding Curve (Bags, Believe and others)
+# launchpad -> address to watch; Pump.fun is watched through its mint authority, which only signs creates
+LAUNCHPADS = {"pump.fun": PUMP_MINT_AUTHORITY, "raydium": RAYDIUM_LAUNCHLAB, "meteora": METEORA_DBC}
+# Raydium and Meteora programs also carry every trade, so a create is recognised by its instruction name
+CREATE_IX = {
+    RAYDIUM_LAUNCHLAB: {"Initialize", "InitializeV2", "InitializeWithToken2022"},
+    METEORA_DBC: {"InitializeVirtualPoolWithSplToken", "InitializeVirtualPoolWithToken2022"},
+}
+QUOTE_MINTS = {"So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+               "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB"}
+_INVOKE = re.compile(r"^Program (\w+) invoke \[\d+\]$")
+_DONE = re.compile(r"^Program (\w+) (?:success|failed)")
+B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 JITO_TIP_ACCOUNTS = {
     "96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5", "HFqU5x63VTqvQss8hp11i4wVV8bD44PvwucfZ2bU7gRe",
     "Cw8CFyM9FkoMi7K7Crf6HNQqf4uEMzpKw6QNghXLvLkY", "ADaUMid9yfUytqMBgopwjb2DTLSokTSzL1zt6iGPaS49",
@@ -38,10 +52,13 @@ MIN_BUNDLE_PCT = float(os.environ.get("MIN_BUNDLE_PCT", "0"))
 ALERT_CLEAN_DISCORD = os.environ.get("ALERT_CLEAN_DISCORD", "") == "1"
 # Clean launches (no early-buy pattern) are skipped unless this is set
 INCLUDE_CLEAN = os.environ.get("INCLUDE_CLEAN", "") == "1"
+# ...but a clean launch with real project signals still goes to Claude, and is kept only if graded high-end
+CLEAN_MIN_QUALITY = int(os.environ.get("CLEAN_MIN_QUALITY", "3"))
 NAMES_SEEN: dict[str, float] = {}  # name/ticker -> first seen; repeats within a day are copy launches
 DRY_RUN = "--dry-run" in sys.argv
 STATS = {"started": int(time.time() * 1000), "creates": 0, "seen": 0, "errors": 0, "candidates": 0, "claude_calls": 0, "bundled": 0, "tech": 0,
-         "classifier": "claude" if os.environ.get("ANTHROPIC_API_KEY") else "keywords"}
+         "classifier": "claude" if os.environ.get("ANTHROPIC_API_KEY") else "keywords",
+         "creates_by_launchpad": {p: 0 for p in LAUNCHPADS}, "by_launchpad": {}}
 POOL = ThreadPoolExecutor(16)
 seen: set[str] = set()
 TASKS: set = set()  # keep references so running tasks are not garbage collected
@@ -69,6 +86,71 @@ def parse_create_event(logs):
             out.append(b[o:o + n].decode("utf-8", "replace"))
             o += n
         return {"name": out[0], "symbol": out[1], "uri": out[2]}
+    return None
+
+
+def is_create(program, logs):
+    """True if `program` itself ran one of its create instructions (not a trade, not another program's 'Initialize')."""
+    stack = []
+    for line in logs or []:
+        m = _INVOKE.match(line)
+        if m:
+            stack.append(m.group(1))
+        elif _DONE.match(line):
+            if stack:
+                stack.pop()
+        elif stack and stack[-1] == program and line.startswith("Program log: Instruction: ") \
+                and line[26:].strip() in CREATE_IX[program]:
+            return True
+    return False
+
+
+def _b58decode(s):
+    n = 0
+    for ch in s:
+        n = n * 58 + B58.index(ch)
+    b = n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return b"\0" * (len(s) - len(s.lstrip("1"))) + b
+
+
+def _three_strings(b, o):
+    out = []
+    for _ in range(3):
+        if o + 4 > len(b):
+            return None
+        n = struct.unpack_from("<I", b, o)[0]
+        o += 4
+        if n > 400 or o + n > len(b):
+            return None
+        out.append(b[o:o + n].decode("utf-8", "replace"))
+        o += n
+    return out
+
+
+def launch_meta(t, program):
+    """Name, ticker, metadata URI and mint of a Raydium LaunchLab / Meteora DBC create, read from the instruction itself.
+    Both take (name, symbol, uri) as their first string arguments: Meteora right after the 8-byte discriminator,
+    LaunchLab after the discriminator and a 1-byte decimals field."""
+    ixs = list(t["transaction"]["message"]["instructions"]) + [
+        i for g in (t["meta"].get("innerInstructions") or []) for i in g["instructions"]]
+    held = {}
+    for bal in t["meta"].get("postTokenBalances") or []:
+        if bal["mint"] not in QUOTE_MINTS:
+            held[bal["mint"]] = held.get(bal["mint"], 0.0) + float(bal["uiTokenAmount"]["uiAmount"] or 0)
+    for ins in ixs:
+        if ins.get("programId") != program or not ins.get("data"):
+            continue
+        try:
+            b = _b58decode(ins["data"])
+        except ValueError:
+            continue
+        for off in (8, 9):
+            s = _three_strings(b, off)
+            if s and s[0] and re.match(r"^(?:https?://|ipfs://|ar://)", s[2]):
+                accts = ins.get("accounts") or []
+                mint = next((a for a in accts if a in held), None) or (max(held, key=held.get) if held else None)
+                if mint:
+                    return {"name": s[0], "symbol": s[1], "uri": s[2], "mint": mint, "supply": held.get(mint) or TOTAL_SUPPLY}
     return None
 
 
@@ -149,7 +231,7 @@ def launch_labels(r):
     return labels or ["clean"]
 
 
-def analyze_bundle(create_sig, create_tx, mint, creator):
+def analyze_bundle(create_sig, create_tx, mint, creator, supply=TOTAL_SUPPLY):
     """Early-buy analysis: dev buy, Jito bundle, and every buy in the creation block and the next EARLY_SLOTS blocks."""
     slot = create_tx["slot"]
     res = {"slot": slot, "jito": False, "bundle_txs": 0, "tip_sol": 0.0, "buyers": {}, "dev_tokens": 0.0, "dev_sol": 0.0}
@@ -195,7 +277,7 @@ def analyze_bundle(create_sig, create_tx, mint, creator):
 
     others = {w: e for w, e in res["buyers"].items() if w != creator}
     block0 = {w: e for w, e in others.items() if e["first_slot"] == 0}
-    pct = lambda es: round(100 * sum(e["tokens"] for e in es) / TOTAL_SUPPLY, 2)
+    pct = lambda es: round(100 * sum(e["tokens"] for e in es) / supply, 2)
     res["bundle_pct"] = pct(block0.values())
     res["bundle_sol"] = round(sum(e["sol"] for e in block0.values()), 3)
     res["block0_buyers"] = len(block0)
@@ -203,7 +285,7 @@ def analyze_bundle(create_sig, create_tx, mint, creator):
     res["early_buyers"] = len(others)
     res["early_pct"] = pct(others.values())
     res["early_sol"] = round(sum(e["sol"] for e in others.values()), 3)
-    res["dev_pct"] = round(100 * res["dev_tokens"] / TOTAL_SUPPLY, 2)
+    res["dev_pct"] = round(100 * res["dev_tokens"] / supply, 2)
     res["dev_sol"] = round(res["dev_sol"], 3)
     res["labels"] = launch_labels(res)
     res["launch_type"] = res["labels"][0]
@@ -213,7 +295,8 @@ def analyze_bundle(create_sig, create_tx, mint, creator):
 
 def post_discord(coin, b, verdict):
     mint = coin["mint"]
-    links = [f"[pump.fun](https://pump.fun/coin/{mint})", f"[Axiom](https://axiom.trade/meme/{mint})",
+    pl = platform_link(coin.get("launchpad", "pump.fun"), mint)
+    links = [f"[{pl[0]}]({pl[1]})", f"[Axiom](https://axiom.trade/meme/{mint})",
              f"[GMGN](https://gmgn.ai/sol/token/{mint})", f"[Solscan](https://solscan.io/token/{mint})"]
     socials = " · ".join(f"[{k}]({coin[k]})" for k in ("twitter", "website", "telegram") if coin.get(k)) or "none"
     embed = {
@@ -224,7 +307,7 @@ def post_discord(coin, b, verdict):
         "fields": [
             {"name": "Tech", "value": f"**{verdict.get('grade', 'unrated')}** · {verdict['category']} · {verdict.get('built_vs_promised', 'unclear')}"[:1000], "inline": False},
             {"name": "Red flags", "value": (", ".join(verdict.get("red_flags") or []) or "none")[:1000], "inline": False},
-            {"name": "Launch type", "value": " · ".join(b["labels"]), "inline": False},
+            {"name": "Launch type", "value": f"{coin.get('launchpad', 'pump.fun')} · " + " · ".join(b["labels"]), "inline": False},
             {"name": "Dev buy", "value": f"**{b['dev_pct']}%** ({b['dev_sol']} SOL)", "inline": True},
             {"name": "Block 0", "value": f"{b['bundle_pct']}% · {b['block0_buyers']} wallets · {b['bundle_sol']} SOL", "inline": True},
             {"name": f"Blocks 0-{EARLY_SLOTS}", "value": f"{b['early_pct']}% · {b['early_buyers']} wallets · {b['early_sol']} SOL", "inline": True},
@@ -251,28 +334,42 @@ def post_discord(coin, b, verdict):
             return
 
 
-async def handle(sig, logs):
-    ev = parse_create_event(logs)
-    if not ev:
+def platform_link(pad, mint):
+    return {"pump.fun": ("pump.fun", f"https://pump.fun/coin/{mint}"),
+            "raydium": ("Raydium", f"https://raydium.io/launchpad/token/?mint={mint}"),
+            "meteora": ("Jupiter", f"https://jup.ag/tokens/{mint}")}.get(pad, ("DexScreener", f"https://dexscreener.com/solana/{mint}"))
+
+
+async def handle(sig, logs, pad="pump.fun"):
+    ev = parse_create_event(logs) if pad == "pump.fun" else None
+    if pad == "pump.fun" and not ev:
         return
     t = await run(get_tx, sig)
     if not t:
         return
     keys = [k["pubkey"] for k in t["transaction"]["message"]["accountKeys"]]
     creator = keys[0]
-    mint = next((b["mint"] for b in t["meta"]["postTokenBalances"] if b["mint"].endswith("pump")), None) \
-        or next((k["pubkey"] for k in t["transaction"]["message"]["accountKeys"][1:] if k.get("signer")), None)
+    supply = TOTAL_SUPPLY
+    if pad == "pump.fun":
+        mint = next((b["mint"] for b in t["meta"]["postTokenBalances"] if b["mint"].endswith("pump")), None) \
+            or next((k["pubkey"] for k in t["transaction"]["message"]["accountKeys"][1:] if k.get("signer")), None)
+    else:
+        ev = launch_meta(t, LAUNCHPADS[pad])
+        if not ev:
+            log(f"{pad} create not decoded", sig[:20])
+            return
+        mint, supply = ev["mint"], ev["supply"]
     if not mint:
         return
     # early-buy analysis waits for the next few blocks; fetch the coin's metadata at the same time
-    b, j = await asyncio.gather(run(analyze_bundle, sig, t, mint, creator), run(fetch_json, ev["uri"]))
+    b, j = await asyncio.gather(run(analyze_bundle, sig, t, mint, creator, supply), run(fetch_json, ev["uri"]))
     j = j if isinstance(j, dict) else {}
     STATS["seen"] += 1
     if b["bundled"]:
         STATS["bundled"] += 1
-    log(f"{b['launch_type'][:12]:12} {ev['symbol'][:12]:12} dev {b['dev_pct']:5}% · b0 {b['bundle_pct']:5}% {b['block0_buyers']}w"
+    log(f"{pad[:7]:7} {b['launch_type'][:12]:12} {ev['symbol'][:12]:12} dev {b['dev_pct']:5}% · b0 {b['bundle_pct']:5}% {b['block0_buyers']}w"
         f" · 0-{EARLY_SLOTS} {b['early_pct']:5}% {b['early_buyers']}w · jito={b['jito']} {mint}")
-    coin = {"mint": mint, "creator": creator, "name": ev["name"], "symbol": ev["symbol"],
+    coin = {"mint": mint, "creator": creator, "name": ev["name"], "symbol": ev["symbol"], "launchpad": pad,
             "description": (j.get("description") or "")[:500], "twitter": j.get("twitter"),
             "website": j.get("website"), "telegram": j.get("telegram")}
     # copy launches: the same name or ticker again within a day
@@ -285,30 +382,38 @@ async def handle(sig, logs):
         NAMES_SEEN.clear()
     if copy:
         return
-    if b["bundle_pct"] < MIN_BUNDLE_PCT or (not b["bundled"] and not INCLUDE_CLEAN):
+    clean = not b["bundled"]
+    if not clean and b["bundle_pct"] < MIN_BUNDLE_PCT:
         return
     ok, hits, q = prefilter(coin)
     if not ok:
+        return
+    # clean launches only reach Claude with strong project signals, and are kept only if graded high-end
+    strict_clean = clean and not INCLUDE_CLEAN
+    if strict_clean and q["score"] < CLEAN_MIN_QUALITY:
         return
     STATS["candidates"] += 1
     if os.environ.get("ANTHROPIC_API_KEY"):
         STATS["claude_calls"] += 1
     verdict = await run(classify, coin)
-    log(f"   candidate {ev['symbol'][:12]} -> {verdict.get('grade')} ({verdict['method']}): {verdict['reason'][:90]}")
+    log(f"   candidate {pad} {'clean ' if clean else ''}{ev['symbol'][:12]} -> {verdict.get('grade')} ({verdict['method']}): {verdict['reason'][:90]}")
     if not verdict["is_tech"]:
         return
+    if strict_clean and verdict.get("grade") != "high-end":
+        return
     STATS["tech"] += 1
+    STATS["by_launchpad"][pad] = STATS["by_launchpad"].get(pad, 0) + 1
     with open("alerts.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"coin": coin, "bundle": b, "tech": verdict, "ts": time.time()}, ensure_ascii=False) + "\n")
-    if b["bundled"] or ALERT_CLEAN_DISCORD:
+    if b["bundled"] or ALERT_CLEAN_DISCORD or verdict.get("grade") == "high-end":
         await run(post_discord, coin, b, verdict)
     if not DRY_RUN:
         await run(web_site.post_alert, coin, b, verdict)
 
 
-async def safe_handle(sig, logs):
+async def safe_handle(sig, logs, pad="pump.fun"):
     try:
-        await handle(sig, logs)
+        await handle(sig, logs, pad)
     except Exception as e:
         STATS["errors"] += 1
         log("error on", sig[:16], type(e).__name__, str(e)[:150].replace(rpc.KEY or "\0", "<key>"))
@@ -317,7 +422,8 @@ async def safe_handle(sig, logs):
 async def heartbeat():
     """Tells the web UI the bot is alive, with running counts, once a minute."""
     while True:
-        log(f"status · creates {STATS['creates']} · analysed {STATS['seen']} · pattern {STATS['bundled']} · "
+        by = " ".join(f"{k} {v}" for k, v in STATS["creates_by_launchpad"].items())
+        log(f"status · creates {STATS['creates']} ({by}) · analysed {STATS['seen']} · pattern {STATS['bundled']} · "
             f"candidates {STATS['candidates']} · claude {STATS['claude_calls']} · "
             f"tech {STATS['tech']} · errors {STATS['errors']} · in flight {len(TASKS)}")
         if not DRY_RUN:
@@ -325,26 +431,28 @@ async def heartbeat():
         await asyncio.sleep(60)
 
 
-async def main():
-    log(f"starting · discord={'dry-run' if DRY_RUN or not WEBHOOK else 'on'} · "
-        f"classifier={'claude' if os.environ.get('ANTHROPIC_API_KEY') else 'keywords'} · "
-        f"site={'on' if web_site.ENABLED and not DRY_RUN else 'off'} · min bundle {MIN_BUNDLE_PCT}%")
-    asyncio.create_task(heartbeat())
+async def listen(pad):
+    """One websocket per launchpad. Pump.fun's feed is creates only; Raydium/Meteora feeds carry trades too,
+    so their creates are picked out by instruction name before any RPC call is made."""
+    address = LAUNCHPADS[pad]
     while True:
         try:
             async with websockets.connect(WS_URL, ping_interval=20, max_size=None) as ws:
                 await ws.send(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "logsSubscribe",
-                                          "params": [{"mentions": [PUMP_MINT_AUTHORITY]}, {"commitment": "confirmed"}]}))
-                log("subscribed to Pump.fun creates")
+                                          "params": [{"mentions": [address]}, {"commitment": "confirmed"}]}))
+                log(f"subscribed to {pad} creates")
                 async for msg in ws:
                     v = json.loads(msg).get("params", {}).get("result", {}).get("value")
                     if not v or v.get("err") or v["signature"] in seen:
+                        continue
+                    if pad != "pump.fun" and not is_create(address, v.get("logs")):
                         continue
                     if len(seen) > 50_000:
                         seen.clear()
                     seen.add(v["signature"])
                     STATS["creates"] += 1
-                    t = asyncio.create_task(safe_handle(v["signature"], v["logs"]))
+                    STATS["creates_by_launchpad"][pad] += 1
+                    t = asyncio.create_task(safe_handle(v["signature"], v["logs"], pad))
                     TASKS.add(t)
                     t.add_done_callback(TASKS.discard)
         except websockets.exceptions.InvalidStatus as e:
@@ -352,11 +460,22 @@ async def main():
                 log("Helius rejected the API key (HTTP", e.response.status_code, ") - check HELIUS_API_KEY (.env or Railway variables) "
                     "and your plan/credits on the Helius dashboard. Stopping.")
                 return 2
-            log("websocket rejected:", e, "- retrying in 10s")
+            log(f"{pad} websocket rejected:", e, "- retrying in 10s")
             await asyncio.sleep(10)
         except Exception as e:
-            log("websocket dropped:", type(e).__name__, e, "- reconnecting in 3s")
+            log(f"{pad} websocket dropped:", type(e).__name__, e, "- reconnecting in 3s")
             await asyncio.sleep(3)
+
+
+async def main():
+    pads = [p.strip() for p in os.environ.get("LAUNCHPADS", ",".join(LAUNCHPADS)).split(",") if p.strip() in LAUNCHPADS]
+    log(f"starting · launchpads={','.join(pads)} · discord={'dry-run' if DRY_RUN or not WEBHOOK else 'on'} · "
+        f"classifier={'claude' if os.environ.get('ANTHROPIC_API_KEY') else 'keywords'} · "
+        f"site={'on' if web_site.ENABLED and not DRY_RUN else 'off'} · min bundle {MIN_BUNDLE_PCT}% · "
+        f"clean launches: {'all' if INCLUDE_CLEAN else f'quality >= {CLEAN_MIN_QUALITY} and high-end only'}")
+    asyncio.create_task(heartbeat())
+    done, _ = await asyncio.wait([asyncio.create_task(listen(p)) for p in pads], return_when=asyncio.FIRST_COMPLETED)
+    return next(iter(done)).result()
 
 
 if __name__ == "__main__":

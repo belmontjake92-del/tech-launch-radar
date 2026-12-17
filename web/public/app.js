@@ -44,6 +44,12 @@ function ago(ts) {
 const risk = (p) => (p > 25 ? "high" : p >= 10 ? "mid" : "low");
 const PASS_GRADES = new Set(["high-end", "solid"]);
 const TYPE_CLASS = { "instant graduation": "t-grad", "block-0 bundle": "t-b0", "early cluster": "t-cluster", "big dev buy": "t-dev", clean: "t-clean" };
+const PAD = {
+  "pump.fun": ["pump.fun", (m) => `https://pump.fun/coin/${m}`],
+  raydium: ["Raydium", (m) => `https://raydium.io/launchpad/token/?mint=${m}`],
+  meteora: ["Meteora", (m) => `https://jup.ag/tokens/${m}`],
+};
+const padOf = (x) => (PAD[x.launchpad] ? x.launchpad : "pump.fun");
 const labelsOf = (x) => (Array.isArray(x.labels) && x.labels.length ? x.labels : [x.launch_type || "clean"]);
 const earlyPct = (x) => (typeof x.early_pct === "number" ? x.early_pct : x.bundle_pct || 0);
 const fmt = (n, d = 2) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: d });
@@ -63,6 +69,7 @@ function card(x) {
   const brief = el("p", "brief", x.what_it_is || "No description.");
 
   const tags = el("div", "tags");
+  tags.append(el("span", `tag pad p-${padOf(x).split(".")[0]}`, PAD[padOf(x)][0]));
   for (const l of labelsOf(x)) tags.append(el("span", `tag type ${TYPE_CLASS[l] || "t-clean"}`, l));
   if (x.grade && x.grade !== "unrated") tags.append(el("span", `tag grade g-${x.grade.split("-")[0]}`, x.grade));
   if (x.category) tags.append(el("span", "tag", x.category));
@@ -92,7 +99,7 @@ function card(x) {
   }
   links.append(el("span", "sep"));
   for (const [l, h] of [
-    ["pump.fun", `https://pump.fun/coin/${x.mint}`],
+    [PAD[padOf(x)][0], PAD[padOf(x)][1](x.mint)],
     ["Axiom", `https://axiom.trade/meme/${x.mint}`],
     ["GMGN", `https://gmgn.ai/sol/token/${x.mint}`],
     ["Solscan", `https://solscan.io/token/${x.mint}`],
@@ -117,11 +124,14 @@ function filtered() {
   const q = $("q").value.trim().toLowerCase();
   const built = $("f-built").value;
   const type = $("f-type").value;
+  const pad = $("f-pad").value;
   const jito = $("f-jito").checked;
   return alerts.filter((x) => {
     if (!PASS_GRADES.has(x.grade)) return false; // only coins Claude graded high-end or solid
     if (built && x.built_vs_promised !== built) return false;
-    if (type === "flagged" && labelsOf(x).every((l) => l === "clean")) return false;
+    // "flagged" = an early-buy pattern, or a clean launch Claude graded high-end
+    if (type === "flagged" && labelsOf(x).every((l) => l === "clean") && x.grade !== "high-end") return false;
+    if (pad && padOf(x) !== pad) return false;
     if (type && type !== "flagged" && !labelsOf(x).includes(type)) return false;
     if (jito && !x.jito) return false;
     if (q && !`${x.name} ${x.symbol} ${x.what_it_is} ${x.category}`.toLowerCase().includes(q)) return false;
@@ -239,7 +249,7 @@ $("logout").addEventListener("click", async () => {
   showLogin();
 });
 
-for (const id of ["q", "f-built", "f-type", "f-jito"]) $(id).addEventListener("input", () => render());
+for (const id of ["q", "f-built", "f-type", "f-pad", "f-jito"]) $(id).addEventListener("input", () => render());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) document.title = "Tech Launch Radar"; });
 setInterval(() => document.querySelectorAll("time.when").forEach((t) => (t.textContent = ago(Number(t.dataset.ts)))), 5000);
 
